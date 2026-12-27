@@ -56,6 +56,8 @@ endif()
 add_library(radioproxy_core STATIC
 	src/radioproxy/ring.c
 	src/radioproxy/icy.c
+	src/radioproxy/decode_mp3.c
+	src/radioproxy/parent.c
 	src/radioproxy/config.c
 	src/radioproxy/status.c
 	src/radioproxy/log.c
@@ -68,7 +70,7 @@ if(HAVE_OPENWRT)
 	target_compile_definitions(radioproxy_core PUBLIC HAVE_OPENWRT=1)
 	target_link_libraries(radioproxy_core PUBLIC ${UCI_LIB})
 endif()
-target_link_libraries(radioproxy_core PUBLIC pthread)
+target_link_libraries(radioproxy_core PUBLIC pthread m)
 
 if(BUILD_DAEMON)
 	add_executable(radioproxy
@@ -79,7 +81,7 @@ if(BUILD_DAEMON)
 		src/radioproxy/ubus.c
 		src/radioproxy/cli.c
 	)
-	target_link_libraries(radioproxy PRIVATE radioproxy_core microhttpd curl pthread)
+	target_link_libraries(radioproxy PRIVATE radioproxy_core microhttpd curl pthread m)
 	if(HAVE_OPENWRT)
 		target_link_libraries(radioproxy PRIVATE ${UBOX_LIB} ${UBUS_LIB} ${UCI_LIB} ${BLOBMSG_JSON_LIB})
 	endif()

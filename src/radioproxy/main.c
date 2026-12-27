@@ -41,12 +41,16 @@ static int run_daemon(int argc, char **argv)
 	memset(&rp, 0, sizeof(rp));
 	rp.wakeup_fd = -1;
 	rp.started_at = time(NULL);
+	pthread_mutex_init(&rp.parent_inbox_lock, NULL);
 
 	if (rp_config_load(&rp.cfg, confdir) != 0) {
 		rp_config_defaults(&rp.cfg);
 	}
 	if (port_override > 0) {
 		rp.cfg.port = port_override;
+	}
+	if (rp.cfg.parent[0] != '\0') {
+		snprintf(rp.parent_state, sizeof(rp.parent_state), "connecting");
 	}
 
 	rp_log_init(&rp.cfg);
@@ -62,8 +66,10 @@ static int run_daemon(int argc, char **argv)
 		pthread_mutex_init(&s->meta_lock, NULL);
 		pthread_mutex_init(&s->ring.lock, NULL);
 		s->state = STREAM_IDLE;
-		snprintf(s->source, sizeof(s->source), "primary");
+		snprintf(s->source, sizeof(s->source), rp.cfg.parent[0] ? "parent" : "primary");
 		snprintf(s->content_type, sizeof(s->content_type), "audio/mpeg");
+		s->fb_on_air = 1;
+		s->fb_level_db = -96.0;
 	}
 
 	signal(SIGPIPE, SIG_IGN);
@@ -106,6 +112,9 @@ static int run_daemon(int argc, char **argv)
 #ifdef HAVE_OPENWRT
 	uloop_done();
 #endif
+	free(rp.parent_inbox_json);
+	rp.parent_inbox_json = NULL;
+	pthread_mutex_destroy(&rp.parent_inbox_lock);
 	rp_log_close();
 	return 0;
 }

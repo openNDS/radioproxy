@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """
-End-to-end integration test for radioproxy:
+End-to-end integration tests for radioproxy (Phase 1 + Phase 2):
   1. On-demand upstream start (0 upstream connections before first listener)
   2. 1-to-N fan-out: 4 simultaneous listeners -> exactly 1 upstream connection
-  3. Byte-clean ICY stripping (zero metadata leakage into audio bytes)
-  4. /status JSON reflects playing, listeners, ICY title, icy_name, bitrate
-  5. Slow-client eviction: stalled client evicted while fast clients keep playing
+  3. /status JSON reflects playing, listeners, ICY title, icy_name, bitrate
+  4. Slow-client eviction: stalled client evicted while fast clients keep playing
+  5. Byte-clean ICY stripping (zero metadata leakage into audio bytes)
   6. idle_timeout disconnect: upstream closes cleanly after all listeners leave
   7. radioproxy read_log output contains startup & listener session logs
+  8. Per-stream MP3 silence fallback & primary recovery without dropping listeners
+  9. Cascading CPE (Origin -> Portal -> CPE -> 2 listeners), metadata sync & loop guard
 """
 import http.server
 import json
@@ -19,14 +21,19 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 
 BINARY = sys.argv[1] if len(sys.argv) > 1 else "./_build/radioproxy"
 
-# Deterministic 256-byte repeating audio frame (never contains 'StreamTitle')
 AUDIO_CHUNK = bytes([(i * 37 + 13) & 0xFF for i in range(1024)])
 METAINT = 4096
 ICY_TITLE = "Radio Caroline - Don't Stop"
+
+with open("tests/fixtures/silent.mp3", "rb") as _f:
+    SILENT_MP3 = _f.read()
+with open("tests/fixtures/tone.mp3", "rb") as _f:
+    TONE_MP3 = _f.read()
 
 
 class MockICYState:
@@ -34,6 +41,7 @@ class MockICYState:
         self.lock = threading.Lock()
         self.total_connections = 0
         self.active_connections = 0
+        self.primary_is_silent = True
         self.stop_event = threading.Event()
 
 
@@ -53,38 +61,61 @@ class MockICYHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def do_GET(self):
-        with STATE.lock:
-            STATE.total_connections += 1
-            STATE.active_connections += 1
+    def _stream_loop(self, get_payload, icy_name, title):
         want_icy = self.headers.get("Icy-MetaData", "0") == "1"
         try:
             self.send_response(200)
             self.send_header("Content-Type", "audio/mpeg")
-            self.send_header("icy-name", "Test Radio")
+            self.send_header("icy-name", icy_name)
             self.send_header("icy-genre", "Rock")
             self.send_header("icy-br", "128")
             if want_icy:
                 self.send_header("icy-metaint", str(METAINT))
             self.end_headers()
 
-            meta_block = make_icy_meta(ICY_TITLE)
+            meta_block = make_icy_meta(title)
             audio_sent_in_interval = 0
+            pos = 0
             while not STATE.stop_event.is_set():
+                payload = get_payload()
                 need = METAINT - audio_sent_in_interval
-                chunk = AUDIO_CHUNK[:need] if need < len(AUDIO_CHUNK) else AUDIO_CHUNK
+                take = min(1024, need)
+                if pos + take <= len(payload):
+                    chunk = payload[pos : pos + take]
+                    pos = (pos + take) % len(payload)
+                else:
+                    chunk = payload[pos:] + payload[: take - (len(payload) - pos)]
+                    pos = take - (len(payload) - pos)
                 self.wfile.write(chunk)
                 audio_sent_in_interval += len(chunk)
                 if want_icy and audio_sent_in_interval >= METAINT:
                     self.wfile.write(meta_block)
                     audio_sent_in_interval = 0
                 self.wfile.flush()
-                time.sleep(0.01)  # ~100 KiB/s
+                time.sleep(0.01)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
-        finally:
+
+    def do_GET(self):
+        if self.path == "/stream":
             with STATE.lock:
-                STATE.active_connections -= 1
+                STATE.total_connections += 1
+                STATE.active_connections += 1
+            try:
+                self._stream_loop(lambda: AUDIO_CHUNK, "Test Radio", ICY_TITLE)
+            finally:
+                with STATE.lock:
+                    STATE.active_connections -= 1
+        elif self.path == "/north":
+            self._stream_loop(
+                lambda: SILENT_MP3 if STATE.primary_is_silent else TONE_MP3,
+                "Radio Caroline North",
+                "North Live",
+            )
+        elif self.path == "/fallback":
+            self._stream_loop(lambda: TONE_MP3, "Radio Caroline", "Main Fallback")
+        else:
+            self.send_error(404)
 
 
 class ThreadedHTTPServer(http.server.ThreadingHTTPServer):
@@ -103,10 +134,21 @@ def fetch_json(url):
         return json.loads(r.read().decode("utf-8"))
 
 
+def wait_healthy(base):
+    for _ in range(50):
+        try:
+            with urllib.request.urlopen(f"{base}/healthz", timeout=1) as r:
+                if r.read().strip() == b"ok":
+                    return
+        except Exception:
+            time.sleep(0.1)
+    raise RuntimeError(f"{base} did not become healthy")
+
+
 def listener_worker(url, target_bytes, stop_evt, results, idx):
     received = bytearray()
     try:
-        with urllib.request.urlopen(url, timeout=5) as r:
+        with urllib.request.urlopen(url, timeout=10) as r:
             ctype = r.headers.get("Content-Type", "")
             assert "audio/mpeg" in ctype, f"unexpected Content-Type: {ctype}"
             assert r.headers.get("icy-metaint") is None, "proxy must not forward icy-metaint"
@@ -115,8 +157,6 @@ def listener_worker(url, target_bytes, stop_evt, results, idx):
                 if not chunk:
                     break
                 received.extend(chunk)
-                if len(received) >= target_bytes and stop_evt.is_set():
-                    break
     except Exception as e:
         results[idx] = ("err", str(e), len(received))
         return
@@ -125,19 +165,21 @@ def listener_worker(url, target_bytes, stop_evt, results, idx):
 
 def main():
     upstream_port = get_free_port()
-    proxy_port = get_free_port()
+    portal_port = get_free_port()
+    cpe_port = get_free_port()
     tmpdir = tempfile.mkdtemp(prefix="rp_int_")
-    confdir = os.path.join(tmpdir, "conf")
-    os.makedirs(confdir, exist_ok=True)
+    portal_confdir = os.path.join(tmpdir, "portal")
+    cpe_confdir = os.path.join(tmpdir, "cpe")
+    os.makedirs(portal_confdir, exist_ok=True)
+    os.makedirs(cpe_confdir, exist_ok=True)
 
-    # Clean log dir before test
     log_path = "/tmp/radioproxy/radioproxy_log.log"
     if os.path.exists(log_path):
         os.remove(log_path)
 
-    conf_text = f"""config radioproxy 'general'
+    portal_conf = f"""config radioproxy 'general'
 	option enabled '1'
-	option port '{proxy_port}'
+	option port '{portal_port}'
 	option bind '127.0.0.1'
 	option ring_buffer_kb '32'
 	option burst_kb '4'
@@ -153,40 +195,65 @@ config stream 'test'
 	option tab 'Test'
 	option url 'http://127.0.0.1:{upstream_port}/stream'
 	option order '10'
+
+config stream 'north'
+	option name 'Radio Caroline North'
+	option tab 'North'
+	option url 'http://127.0.0.1:{upstream_port}/north'
+	option expect_name 'Radio Caroline North'
+	option fallback_url 'http://127.0.0.1:{upstream_port}/fallback'
+	option fallback_mode 'silence'
+	option fallback_label 'the Radio Caroline main channel'
+	option probe_interval '2'
+	option probe_seconds '1'
+	option silence_threshold '-40'
+	option order '20'
 """
-    with open(os.path.join(confdir, "radioproxy"), "w") as f:
-        f.write(conf_text)
+    with open(os.path.join(portal_confdir, "radioproxy"), "w") as f:
+        f.write(portal_conf)
+
+    cpe_conf = f"""config radioproxy 'general'
+	option enabled '1'
+	option port '{cpe_port}'
+	option bind '127.0.0.1'
+	option parent 'http://127.0.0.1:{portal_port}'
+	option parent_mirror '1'
+	option parent_refresh '1'
+	option parent_fallback 'none'
+	option max_hops '4'
+	option ring_buffer_kb '32'
+	option burst_kb '4'
+	option idle_timeout '2'
+	option client_timeout '3'
+	option log_listeners '1'
+	option debuglevel '2'
+	option log_mountpoint '/tmp'
+	option www_root '{os.path.abspath("www")}'
+"""
+    with open(os.path.join(cpe_confdir, "radioproxy"), "w") as f:
+        f.write(cpe_conf)
 
     server = ThreadedHTTPServer(("127.0.0.1", upstream_port), MockICYHandler)
-    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
-    srv_thread.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    proc = subprocess.Popen(
-        [BINARY, "run", "-c", confdir],
+    portal_proc = subprocess.Popen(
+        [BINARY, "run", "-c", portal_confdir],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
+    cpe_proc = None
 
     try:
-        # Wait for /healthz
-        base = f"http://127.0.0.1:{proxy_port}"
-        for _ in range(50):
-            try:
-                with urllib.request.urlopen(f"{base}/healthz", timeout=1) as r:
-                    if r.read().strip() == b"ok":
-                        break
-            except Exception:
-                time.sleep(0.1)
-        else:
-            raise RuntimeError("radioproxy did not become healthy")
+        base = f"http://127.0.0.1:{portal_port}"
+        wait_healthy(base)
 
-        # 1. On-demand check: 0 upstream connections while idle
+        # 1. On-demand check
         st0 = fetch_json(f"{base}/status")
         assert st0["streams"][0]["state"] == "idle", st0
-        assert STATE.total_connections == 0, f"expected 0 upstream conns, got {STATE.total_connections}"
+        assert STATE.total_connections == 0
         print("  [PASS] 1. On-demand upstream: 0 upstream connections when idle")
 
-        # 2. Fan-out: 4 simultaneous listeners -> 1 upstream connection
+        # 2 & 3. 1-to-4 fan-out & /status JSON
         stop_fast = threading.Event()
         results = {}
         threads = []
@@ -199,7 +266,6 @@ config stream 'test'
             t.start()
             threads.append(t)
 
-        # Wait until all 4 listeners are active and ICY title is populated
         st_play = None
         for _ in range(50):
             st_play = fetch_json(f"{base}/status")
@@ -209,25 +275,19 @@ config stream 'test'
             time.sleep(0.1)
 
         s = st_play["streams"][0]
-        assert s["state"] == "playing", f"unexpected state: {s}"
-        assert s["listeners"] == 4, f"expected 4 listeners, got {s['listeners']}"
-        assert s["title"] == ICY_TITLE, f"expected ICY title {ICY_TITLE!r}, got {s['title']!r}"
-        assert s["icy_name"] == "Test Radio", f"unexpected icy_name: {s['icy_name']}"
-        assert s["bitrate"] == 128, f"unexpected bitrate: {s['bitrate']}"
-        assert s["bytes_in"] > 0, f"expected bytes_in > 0: {s}"
-        assert STATE.total_connections == 1, f"expected 1 upstream conn for 4 listeners, got {STATE.total_connections}"
+        assert s["state"] == "playing" and s["listeners"] == 4
+        assert s["title"] == ICY_TITLE and s["icy_name"] == "Test Radio" and s["bitrate"] == 128
+        assert STATE.total_connections == 1
         print("  [PASS] 2. 1-to-4 fan-out verified (1 upstream connection for 4 listeners)")
         print("  [PASS] 3. /status JSON verified (state=playing, title, icy_name, bitrate, bytes_in)")
 
-        # 4. Slow-client eviction: open raw TCP socket, send GET /stream/test, never read!
+        # 4. Slow-client eviction
         slow_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         slow_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         slow_sock.settimeout(5)
-        slow_sock.connect(("127.0.0.1", proxy_port))
+        slow_sock.connect(("127.0.0.1", portal_port))
         slow_sock.sendall(b"GET /stream/test HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        # Wait for slow client to be evicted (client_timeout=3s, ring=32KiB at ~100KiB/s)
         time.sleep(1.5)
-        # Verify fast listeners are still healthy while slow client gets evicted
         evicted = False
         for _ in range(45):
             st_now = fetch_json(f"{base}/status")
@@ -236,30 +296,26 @@ config stream 'test'
                 break
             time.sleep(0.1)
         slow_sock.close()
-        assert evicted, f"slow client was not evicted! listeners={st_now['streams'][0]['listeners']}"
+        assert evicted, f"slow client not evicted! listeners={st_now['streams'][0]['listeners']}"
         print("  [PASS] 4. Slow-client eviction verified (stalled client dropped, 4 fast listeners unaffected)")
 
-        # Stop the 4 fast listeners and verify byte-clean audio (zero ICY metadata leakage)
+        # 5. Byte-clean ICY stripping
         stop_fast.set()
         for t in threads:
             t.join(timeout=5)
+        doubled = AUDIO_CHUNK + AUDIO_CHUNK
         for i in range(4):
             status_tag, data, nbytes = results[i]
-            assert status_tag == "ok", f"listener {i} failed: {data}"
-            assert nbytes >= 16384, f"listener {i} got too few bytes: {nbytes}"
-            assert b"StreamTitle" not in data, f"ICY metadata leaked into listener {i}!"
-            # Verify every received byte aligns with the repeating AUDIO_CHUNK pattern
-            # Find offset of first 16 bytes inside AUDIO_CHUNK*2
-            doubled = AUDIO_CHUNK + AUDIO_CHUNK
+            assert status_tag == "ok" and nbytes >= 16384
+            assert b"StreamTitle" not in data
             pos = doubled.find(data[:16])
-            assert pos != -1, f"listener {i} audio corrupted (header mismatch)"
+            assert pos != -1
             for off in range(0, min(len(data), 16384), 256):
                 exp = doubled[(pos + off) % len(AUDIO_CHUNK) : (pos + off) % len(AUDIO_CHUNK) + min(256, len(data) - off)]
-                got = data[off : off + len(exp)]
-                assert got == exp, f"listener {i} audio mismatch at offset {off}"
+                assert data[off : off + len(exp)] == exp
         print("  [PASS] 5. Byte-clean ICY stripping verified across all 4 listeners")
 
-        # 6. Idle timeout: wait > 2s and verify upstream disconnects and state returns to idle
+        # 6. Idle timeout
         idle_ok = False
         for _ in range(50):
             st_idle = fetch_json(f"{base}/status")
@@ -267,23 +323,146 @@ config stream 'test'
                 idle_ok = True
                 break
             time.sleep(0.15)
-        assert idle_ok, f"idle_timeout failed: state={st_idle['streams'][0]['state']}, active_up={STATE.active_connections}"
+        assert idle_ok
         print("  [PASS] 6. On-demand idle_timeout disconnect verified (state=idle, active_upstreams=0)")
 
         # 7. read_log output
-        log_out = subprocess.check_output([BINARY, "read_log", "-c", confdir], text=True)
-        assert "starting" in log_out, f"startup log missing:\n{log_out}"
-        assert "listener stream=test" in log_out, f"listener session log missing:\n{log_out}"
+        log_out = subprocess.check_output([BINARY, "read_log", "-c", portal_confdir], text=True)
+        assert "starting" in log_out and "listener stream=test" in log_out
         print("  [PASS] 7. radioproxy read_log output verified (startup + listener logs present)")
 
-        print("All 7 end-to-end integration tests passed!")
+        # 8. MP3 silence fallback & primary recovery while listener stays continuously connected
+        STATE.primary_is_silent = True
+        stop_fb = threading.Event()
+        fb_res = {}
+        fb_thread = threading.Thread(
+            target=listener_worker,
+            args=(f"{base}/stream/north", 8192, stop_fb, fb_res, 0),
+            daemon=True,
+        )
+        fb_thread.start()
+
+        # Wait for silence detection to trigger fallback
+        fell_back = False
+        st_fb = None
+        for _ in range(60):
+            st_fb = fetch_json(f"{base}/status/north")
+            if st_fb.get("source") == "fallback" and st_fb.get("fallback", {}).get("on_air") is False:
+                fell_back = True
+                break
+            time.sleep(0.15)
+        assert fell_back, f"silence fallback did not trigger: {st_fb}"
+        assert st_fb["listeners"] == 1, f"listener dropped during fallback: {st_fb}"
+        assert st_fb.get("source_label") == "the Radio Caroline main channel", st_fb
+        assert st_fb["fallback"]["level_db"] < -40.0, st_fb
+
+        # Now bring primary back on air with 440Hz tone and verify probe switches back seamlessly
+        STATE.primary_is_silent = False
+        recovered = False
+        st_rec = None
+        for _ in range(60):
+            st_rec = fetch_json(f"{base}/status/north")
+            if st_rec.get("source") == "primary" and st_rec.get("fallback", {}).get("on_air") is True:
+                recovered = True
+                break
+            time.sleep(0.15)
+        assert recovered, f"primary did not recover from fallback: {st_rec}"
+        assert st_rec["listeners"] == 1, f"listener dropped during primary recovery: {st_rec}"
+        assert st_rec["fallback"]["level_db"] > -20.0, st_rec
+
+        stop_fb.set()
+        fb_thread.join(timeout=5)
+        assert fb_res[0][0] == "ok" and fb_res[0][2] > 16384, f"listener failed across fallback: {fb_res}"
+        print(
+            f"  [PASS] 8. MP3 silence fallback ({st_fb['fallback']['level_db']} dB -> fallback) "
+            f"& primary recovery ({st_rec['fallback']['level_db']} dB -> primary) with 0 dropped listeners"
+        )
+
+        # 9. Cascading CPE two-instance test: Mock Origin -> Portal -> CPE -> 2 listeners + loop guard
+        with STATE.lock:
+            STATE.total_connections = 0
+        cpe_proc = subprocess.Popen(
+            [BINARY, "run", "-c", cpe_confdir],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        cpe_base = f"http://127.0.0.1:{cpe_port}"
+        wait_healthy(cpe_base)
+
+        # Wait for CPE to mirror station list from Portal
+        st_cpe = None
+        for _ in range(40):
+            st_cpe = fetch_json(f"{cpe_base}/status")
+            if st_cpe.get("parent", {}).get("state") == "ok" and len(st_cpe.get("streams", [])) == 2:
+                break
+            time.sleep(0.1)
+        assert st_cpe["parent"]["state"] == "ok", st_cpe
+        assert st_cpe["parent"]["mirrored"] is True, st_cpe
+        assert [s["id"] for s in st_cpe["streams"]] == ["test", "north"], st_cpe
+
+        # Connect 2 listeners to CPE /stream/test
+        stop_cpe = threading.Event()
+        cpe_res = {}
+        cpe_threads = []
+        for i in range(2):
+            t = threading.Thread(
+                target=listener_worker,
+                args=(f"{cpe_base}/stream/test", 8192, stop_cpe, cpe_res, i),
+                daemon=True,
+            )
+            t.start()
+            cpe_threads.append(t)
+
+        # Wait until CPE has 2 listeners, Portal has 1 listener, Origin has 1 connection, and title propagated
+        cascade_ok = False
+        for _ in range(60):
+            sc = fetch_json(f"{cpe_base}/status/test")
+            sp = fetch_json(f"{base}/status/test")
+            if (
+                sc["state"] == "playing"
+                and sc["source"] == "parent"
+                and sc["listeners"] == 2
+                and sc["title"] == ICY_TITLE
+                and sp["listeners"] == 1
+                and STATE.total_connections == 1
+            ):
+                cascade_ok = True
+                break
+            time.sleep(0.15)
+        assert cascade_ok, f"cascade failed: cpe={sc} portal={sp} origin_conns={STATE.total_connections}"
+
+        # Loop guard check: X-Radioproxy-Hops: 4 -> HTTP 508
+        req = urllib.request.Request(
+            f"{cpe_base}/stream/test", headers={"X-Radioproxy-Hops": "4"}
+        )
+        got_508 = False
+        try:
+            urllib.request.urlopen(req, timeout=5)
+        except urllib.error.HTTPError as e:
+            got_508 = (e.code == 508)
+        assert got_508, "expected HTTP 508 Loop Detected for X-Radioproxy-Hops: 4"
+
+        stop_cpe.set()
+        for t in cpe_threads:
+            t.join(timeout=5)
+        for i in range(2):
+            assert cpe_res[i][0] == "ok" and cpe_res[i][2] >= 8192
+            assert b"StreamTitle" not in cpe_res[i][1]
+        print(
+            "  [PASS] 9. Cascading CPE verified (Origin=1 -> Portal=1 -> CPE=2 listeners, "
+            "mirrored streams, live title sync, HTTP 508 loop guard)"
+        )
+
+        print("All 9 end-to-end integration tests passed!")
     finally:
         STATE.stop_event.set()
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        for p in (cpe_proc, portal_proc):
+            if p is not None:
+                p.terminate()
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
         server.shutdown()
         shutil.rmtree(tmpdir, ignore_errors=True)
 

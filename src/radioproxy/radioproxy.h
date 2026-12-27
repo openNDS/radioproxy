@@ -92,6 +92,19 @@ void rp_icy_parse_metadata(const uint8_t *buf, size_t len,
 			   char *title_out, size_t title_cap,
 			   char *url_out, size_t url_cap);
 
+/* ---------- MP3 peak level meter (minimp3) ---------- */
+
+struct rp_mp3_meter;
+
+struct rp_mp3_meter *rp_mp3_meter_create(void);
+void rp_mp3_meter_destroy(struct rp_mp3_meter *m);
+void rp_mp3_meter_reset_window(struct rp_mp3_meter *m);
+void rp_mp3_meter_feed(struct rp_mp3_meter *m, const uint8_t *data, size_t len);
+void rp_mp3_meter_flush(struct rp_mp3_meter *m);
+int rp_mp3_meter_duration_ms(const struct rp_mp3_meter *m);
+int rp_mp3_meter_frames(const struct rp_mp3_meter *m);
+double rp_mp3_meter_peak_db(const struct rp_mp3_meter *m);
+
 /* ---------- Configuration ---------- */
 
 struct rp_stream_cfg {
@@ -151,6 +164,34 @@ void rp_config_defaults(struct rp_config *cfg);
 int rp_config_load(struct rp_config *cfg, const char *confdir);
 int rp_config_parse_file(struct rp_config *cfg, const char *path);
 
+/* ---------- Parent /status mirroring ---------- */
+
+struct rp_parent_stream {
+	char id[RADIOPROXY_ID_MAX];
+	char tab[64];
+	char name[128];
+	int order;
+	char source[16];
+	char source_label[128];
+	char content_type[64];
+	int bitrate;
+	char icy_name[128];
+	char icy_genre[128];
+	char title[RADIOPROXY_TITLE_MAX];
+	time_t title_updated;
+	int has_fallback;
+	char fb_mode[16];
+	time_t fb_last_probe;
+	double fb_level_db;
+	int fb_on_air;
+};
+
+struct rp_daemon;
+
+int rp_parent_parse_status(const char *json, struct rp_parent_stream *out, int max_out);
+void rp_parent_apply_status(struct rp_daemon *d, const char *json, int ok);
+void rp_parent_poll_inbox(void);
+
 /* ---------- Runtime stream & client state ---------- */
 
 struct MHD_Connection;
@@ -175,10 +216,12 @@ struct rp_stream {
 	struct rp_stream_cfg cfg;
 	struct rp_ring ring;
 	int ring_allocated;
+	int mirrored;
 
 	pthread_mutex_t meta_lock;
 	enum rp_stream_state state;
 	char source[16];          /* "primary", "fallback", "parent" */
+	char source_label[128];
 	char content_type[64];
 	char icy_name[128];
 	char icy_genre[128];
@@ -188,10 +231,17 @@ struct rp_stream {
 	uint64_t bytes_in;
 	uint32_t reconnects;
 
-	/* Managed on main thread only */
+	/* Fallback / probe telemetry */
+	int fb_active_info;
+	time_t fb_last_probe;
+	double fb_level_db;
+	int fb_on_air;
+
+	/* Managed on main thread */
 	struct rp_client *clients;
 	int listener_count;
 	int upstream_wanted;
+	int upstream_hops;        /* outgoing X-Radioproxy-Hops when pulling from parent */
 	time_t idle_since;        /* 0 while listeners > 0 or stopped */
 };
 
@@ -203,6 +253,14 @@ struct rp_daemon {
 	time_t started_at;
 	int wakeup_fd;            /* eventfd signalled by upstream worker */
 	int shutting_down;
+
+	/* Cascading parent state */
+	char parent_state[16];    /* "connecting", "ok", "unreachable" */
+	time_t parent_last_sync;
+	pthread_mutex_t parent_inbox_lock;
+	int parent_inbox_ready;
+	int parent_inbox_ok;
+	char *parent_inbox_json;
 };
 
 extern struct rp_daemon rp;

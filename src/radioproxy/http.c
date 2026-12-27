@@ -219,8 +219,12 @@ static enum MHD_Result serve_stream(struct MHD_Connection *conn, const char *met
 	/* Check loop guard header X-Radioproxy-Hops */
 	const char *hops_hdr = MHD_lookup_connection_value(
 		conn, MHD_HEADER_KIND, "X-Radioproxy-Hops");
-	if (hops_hdr != NULL && atoi(hops_hdr) >= rp.cfg.max_hops) {
+	int req_hops = hops_hdr != NULL ? atoi(hops_hdr) : 0;
+	if (req_hops >= rp.cfg.max_hops) {
 		return send_text(conn, 508, "text/plain", "loop detected\n", 14);
+	}
+	if (req_hops + 1 > s->upstream_hops) {
+		s->upstream_hops = req_hops + 1;
 	}
 
 	pthread_mutex_lock(&s->meta_lock);
@@ -355,6 +359,7 @@ static void drain_wakeup_fd(void)
 	while (read(rp.wakeup_fd, &val, sizeof(val)) == (ssize_t)sizeof(val)) {
 		/* drain */
 	}
+	rp_parent_poll_inbox();
 	rp_clients_wake_all();
 	if (mhd != NULL) {
 		MHD_run(mhd);

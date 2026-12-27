@@ -185,6 +185,15 @@ static void finalize_config(struct rp_config *cfg)
 	if (cfg->reconnect_max < 1) {
 		cfg->reconnect_max = 30;
 	}
+	{
+		size_t plen = strlen(cfg->parent);
+		while (plen > 0 && cfg->parent[plen - 1] == '/') {
+			cfg->parent[--plen] = '\0';
+		}
+	}
+	if (cfg->parent_refresh < 1) {
+		cfg->parent_refresh = 60;
+	}
 	if (cfg->num_streams > 1) {
 		qsort(cfg->streams, (size_t)cfg->num_streams,
 		      sizeof(cfg->streams[0]), cmp_stream_order);

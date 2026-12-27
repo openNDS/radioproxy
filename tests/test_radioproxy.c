@@ -1,5 +1,6 @@
 /*
- * radioproxy host unit tests: ring buffer, ICY stripper/parser, config, status JSON
+ * radioproxy host unit tests: ring buffer, ICY stripper/parser, config, status JSON,
+ * minimp3 silence detector, and cascading parent /status mirroring.
  * Copyright (C) 2026 Rob White <rob@blue-wave.net>
  * SPDX-License-Identifier: GPL-2.0-only
  */
@@ -22,37 +23,29 @@ static void test_ring_wraparound_and_eviction(void)
 
 	assert(rp_ring_init(&r, 32) == 0);
 
-	/* Write 20 bytes */
 	for (size_t i = 0; i < 20; i++) in[i] = (uint8_t)(i + 1);
 	rp_ring_write(&r, in, 20);
 
-	/* Fast reader reads 20 bytes */
 	rc = rp_ring_read(&r, &fast_cur, out, sizeof(out), &n);
 	assert(rc == RING_OK && n == 20 && fast_cur == 20);
 	assert(memcmp(out, in, 20) == 0);
 
-	/* Caught up -> RING_WAIT */
 	rc = rp_ring_read(&r, &fast_cur, out, sizeof(out), &n);
 	assert(rc == RING_WAIT && n == 0);
 
-	/* Write 24 more bytes (total 44, wraps around 32-byte ring; tail = 12) */
 	for (size_t i = 0; i < 24; i++) in[i] = (uint8_t)(100 + i);
 	rp_ring_write(&r, in, 24);
 
-	/* Fast reader (at 20 >= tail 12) reads across wraparound */
 	rc = rp_ring_read(&r, &fast_cur, out, sizeof(out), &n);
 	assert(rc == RING_OK && n == 24 && fast_cur == 44);
 	assert(memcmp(out, in, 24) == 0);
 
-	/* Slow reader (still at 0 < tail 12) is evicted */
 	rc = rp_ring_read(&r, &slow_cur, out, sizeof(out), &n);
 	assert(rc == RING_EVICTED);
 
-	/* Burst cursor clamps to tail */
 	assert(rp_ring_start_cursor(&r, 10) == 34);
 	assert(rp_ring_start_cursor(&r, 100) == 12);
 
-	/* Oversized write (> ring size) keeps last 32 bytes */
 	for (size_t i = 0; i < 64; i++) in[i] = (uint8_t)(0xA0 + (i & 0x3F));
 	rp_ring_write(&r, in, 64);
 	uint64_t c = rp_ring_start_cursor(&r, 32);
@@ -101,19 +94,16 @@ static void test_icy_stripper_byte_by_byte(void)
 		expected_audio[i] = (uint8_t)('A' + (i % 26));
 	}
 
-	/* Block 1: 16 bytes audio + metadata "StreamTitle='Don't Stop';" (32 bytes, L=2) */
 	memcpy(wire + wlen, expected_audio, 16); wlen += 16;
 	const char *m1 = "StreamTitle='Don't Stop';";
-	wire[wlen++] = 2; /* 2 * 16 = 32 bytes */
+	wire[wlen++] = 2;
 	memset(wire + wlen, 0, 32);
 	memcpy(wire + wlen, m1, strlen(m1));
 	wlen += 32;
 
-	/* Block 2: 16 bytes audio + empty metadata (L=0) */
 	memcpy(wire + wlen, expected_audio + 16, 16); wlen += 16;
 	wire[wlen++] = 0;
 
-	/* Block 3: 16 bytes audio + Latin-1 title with control char: "StreamTitle='Caf\xe9\x07';" */
 	memcpy(wire + wlen, expected_audio + 32, 16); wlen += 16;
 	const uint8_t m3[] = "StreamTitle='Caf\xe9\x07';";
 	wire[wlen++] = 2;
@@ -121,7 +111,6 @@ static void test_icy_stripper_byte_by_byte(void)
 	memcpy(wire + wlen, m3, sizeof(m3) - 1);
 	wlen += 32;
 
-	/* Feed 1 byte at a time to stress state transitions */
 	rp_icy_init(&icy, 16, cap_audio, cap_title, &cap);
 	for (size_t i = 0; i < wlen; i++) {
 		rp_icy_feed(&icy, &wire[i], 1);
@@ -131,10 +120,8 @@ static void test_icy_stripper_byte_by_byte(void)
 	assert(memcmp(cap.audio, expected_audio, sizeof(expected_audio)) == 0);
 	assert(cap.num_titles == 2);
 	assert(strcmp(cap.titles[0], "Don't Stop") == 0);
-	/* Latin-1 0xE9 -> UTF-8 0xC3 0xA9, control char 0x07 stripped */
 	assert(strcmp(cap.titles[1], "Caf\xc3\xa9") == 0);
 
-	/* metaint == 0 passthrough */
 	memset(&cap, 0, sizeof(cap));
 	rp_icy_init(&icy, 0, cap_audio, cap_title, &cap);
 	rp_icy_feed(&icy, expected_audio, sizeof(expected_audio));
@@ -163,6 +150,9 @@ static void test_config_and_status_json(void)
 		"config stream 'alpha'\n"
 		"\toption name 'Alpha Station'\n"
 		"\toption url 'http://example.invalid/alpha'\n"
+		"\toption fallback_url 'http://example.invalid/fb'\n"
+		"\toption fallback_mode 'silence'\n"
+		"\toption fallback_label 'the backup channel'\n"
 		"\toption order '10'\n");
 	fclose(f);
 
@@ -172,7 +162,6 @@ static void test_config_and_status_json(void)
 	assert(d.cfg.log_listeners == 1);
 	assert(rp_config_parse_file(&d.cfg, tmpcfg) == 0);
 	assert(d.cfg.num_streams == 2);
-	/* Sorted by order: alpha (10) before beta (20) */
 	assert(strcmp(d.cfg.streams[0].id, "alpha") == 0);
 	assert(strcmp(d.cfg.streams[1].id, "beta") == 0);
 
@@ -182,14 +171,21 @@ static void test_config_and_status_json(void)
 		pthread_mutex_init(&d.streams[i].meta_lock, NULL);
 		d.streams[i].state = STREAM_PLAYING;
 		snprintf(d.streams[i].title, sizeof(d.streams[i].title), "Artist - \"Track\"");
+		d.streams[i].fb_level_db = -62.4;
+		d.streams[i].fb_on_air = 0;
 	}
+	snprintf(d.streams[0].source, sizeof(d.streams[0].source), "fallback");
+	snprintf(d.streams[0].source_label, sizeof(d.streams[0].source_label), "the backup channel");
 
 	size_t len = 0;
 	char *json = rp_status_build_all(&d, &len);
 	assert(json != NULL && len > 0);
 	assert(strstr(json, "\"port\":2469") != NULL);
 	assert(strstr(json, "\"title\":\"Artist - \\\"Track\\\"\"") != NULL);
-	/* status_show_urls defaults to 0: upstream URL must not leak */
+	assert(strstr(json, "\"source\":\"fallback\"") != NULL);
+	assert(strstr(json, "\"source_label\":\"the backup channel\"") != NULL);
+	assert(strstr(json, "\"level_db\":-62.4") != NULL);
+	assert(strstr(json, "\"on_air\":false") != NULL);
 	assert(strstr(json, "example.invalid") == NULL);
 	free(json);
 
@@ -201,12 +197,134 @@ static void test_config_and_status_json(void)
 	printf("  [PASS] test_config_and_status_json\n");
 }
 
+static uint8_t *load_fixture(const char *path, size_t *out_len)
+{
+	FILE *f = fopen(path, "rb");
+	if (f == NULL) return NULL;
+	fseek(f, 0, SEEK_END);
+	long sz = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	assert(sz > 0);
+	uint8_t *buf = malloc((size_t)sz);
+	assert(buf != NULL);
+	assert(fread(buf, 1, (size_t)sz, f) == (size_t)sz);
+	fclose(f);
+	*out_len = (size_t)sz;
+	return buf;
+}
+
+static void test_mp3_silence_detector(void)
+{
+	size_t slen = 0, tlen = 0;
+	uint8_t *silent = load_fixture("../tests/fixtures/silent.mp3", &slen);
+	if (silent == NULL) {
+		silent = load_fixture("tests/fixtures/silent.mp3", &slen);
+	}
+	uint8_t *tone = load_fixture("../tests/fixtures/tone.mp3", &tlen);
+	if (tone == NULL) {
+		tone = load_fixture("tests/fixtures/tone.mp3", &tlen);
+	}
+	assert(silent != NULL && tone != NULL);
+
+	struct rp_mp3_meter *m = rp_mp3_meter_create();
+	assert(m != NULL);
+
+	/* Feed silent MP3 in small 512-byte chunks */
+	for (size_t off = 0; off < slen; off += 512) {
+		size_t chunk = (slen - off < 512) ? (slen - off) : 512;
+		rp_mp3_meter_feed(m, silent + off, chunk);
+	}
+	rp_mp3_meter_flush(m);
+	double silent_db = rp_mp3_meter_peak_db(m);
+	int silent_ms = rp_mp3_meter_duration_ms(m);
+	assert(rp_mp3_meter_frames(m) > 20);
+	assert(silent_ms >= 1000);
+	assert(silent_db < -50.0);
+
+	/* Reset window and feed 440Hz tone MP3 */
+	rp_mp3_meter_reset_window(m);
+	for (size_t off = 0; off < tlen; off += 512) {
+		size_t chunk = (tlen - off < 512) ? (tlen - off) : 512;
+		rp_mp3_meter_feed(m, tone + off, chunk);
+	}
+	rp_mp3_meter_flush(m);
+	double tone_db = rp_mp3_meter_peak_db(m);
+	int tone_ms = rp_mp3_meter_duration_ms(m);
+	assert(rp_mp3_meter_frames(m) > 20);
+	assert(tone_ms >= 1000);
+	assert(tone_db > -10.0);
+
+	rp_mp3_meter_destroy(m);
+	free(silent);
+	free(tone);
+	tests_run++;
+	printf("  [PASS] test_mp3_silence_detector (silent=%.1f dB, tone=%.1f dB)\n",
+	       silent_db, tone_db);
+}
+
+static void test_parent_status_mirroring(void)
+{
+	const char *parent_json =
+		"{\"radioproxy\":{\"version\":\"1.0.0\",\"role\":\"portal\"},"
+		"\"streams\":["
+		"{\"id\":\"north\",\"tab\":\"North\",\"name\":\"Radio Caroline North\","
+		"\"order\":10,\"state\":\"playing\",\"source\":\"fallback\","
+		"\"source_label\":\"the Radio Caroline main channel\","
+		"\"content_type\":\"audio/mpeg\",\"bitrate\":128,"
+		"\"icy_name\":\"Radio Caroline\",\"title\":\"The Beatles - Help!\","
+		"\"title_updated\":1766745590,"
+		"\"fallback\":{\"mode\":\"silence\",\"last_probe\":1766745500,\"level_db\":-62.4,\"on_air\":false}},"
+		"{\"id\":\"flashback\",\"tab\":\"Flashback\",\"name\":\"Radio Caroline Flashback\","
+		"\"order\":30,\"state\":\"idle\",\"source\":\"primary\","
+		"\"content_type\":\"audio/mpeg\",\"bitrate\":128,\"title\":null}"
+		"]}";
+
+	struct rp_daemon d;
+	memset(&d, 0, sizeof(d));
+	rp_config_defaults(&d.cfg);
+	snprintf(d.cfg.parent, sizeof(d.cfg.parent), "http://192.168.1.1:2469");
+	d.cfg.parent_mirror = 1;
+
+	rp_parent_apply_status(&d, parent_json, 1);
+	assert(strcmp(d.parent_state, "ok") == 0);
+	assert(d.num_streams == 2);
+	assert(strcmp(d.streams[0].cfg.id, "north") == 0);
+	assert(d.streams[0].mirrored == 1);
+	assert(strcmp(d.streams[0].title, "The Beatles - Help!") == 0);
+	assert(strcmp(d.streams[0].source_label, "the Radio Caroline main channel") == 0);
+	assert(d.streams[0].fb_active_info == 1);
+	assert(d.streams[0].fb_on_air == 0);
+	assert(d.streams[0].fb_level_db < -60.0);
+	assert(strcmp(d.streams[1].cfg.id, "flashback") == 0);
+
+	/* Verify /status JSON includes parent object */
+	size_t len = 0;
+	char *out = rp_status_build_all(&d, &len);
+	assert(out != NULL);
+	assert(strstr(out, "\"role\":\"cpe\"") != NULL);
+	assert(strstr(out, "\"parent\":{\"url\":\"http://192.168.1.1:2469\",\"state\":\"ok\"") != NULL);
+	free(out);
+
+	/* Unreachable parent updates state cleanly */
+	rp_parent_apply_status(&d, NULL, 0);
+	assert(strcmp(d.parent_state, "unreachable") == 0);
+
+	for (int i = 0; i < d.num_streams; i++) {
+		pthread_mutex_destroy(&d.streams[i].meta_lock);
+		pthread_mutex_destroy(&d.streams[i].ring.lock);
+	}
+	tests_run++;
+	printf("  [PASS] test_parent_status_mirroring\n");
+}
+
 int main(void)
 {
 	printf("Running radioproxy unit tests...\n");
 	test_ring_wraparound_and_eviction();
 	test_icy_stripper_byte_by_byte();
 	test_config_and_status_json();
+	test_mp3_silence_detector();
+	test_parent_status_mirroring();
 	printf("All %d unit tests passed.\n", tests_run);
 	return 0;
 }

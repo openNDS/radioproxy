@@ -133,15 +133,18 @@ static void append_stream_json(struct jbuf *jb, const struct rp_daemon *d,
 			       const struct rp_stream *s)
 {
 	enum rp_stream_state st;
-	char source[16], ctype[64], icy_name[128], icy_genre[128], title[RADIOPROXY_TITLE_MAX];
-	int bitrate;
-	time_t title_updated;
+	char source[16], source_label[128], ctype[64], icy_name[128], icy_genre[128];
+	char title[RADIOPROXY_TITLE_MAX];
+	int bitrate, fb_info, fb_on_air;
+	time_t title_updated, fb_last_probe;
+	double fb_level_db;
 	uint64_t bytes_in;
 	uint32_t reconnects;
 
 	pthread_mutex_lock((pthread_mutex_t *)&s->meta_lock);
 	st = s->state;
 	snprintf(source, sizeof(source), "%s", s->source[0] ? s->source : "primary");
+	snprintf(source_label, sizeof(source_label), "%s", s->source_label);
 	snprintf(ctype, sizeof(ctype), "%s", s->content_type[0] ? s->content_type : "audio/mpeg");
 	snprintf(icy_name, sizeof(icy_name), "%s", s->icy_name);
 	snprintf(icy_genre, sizeof(icy_genre), "%s", s->icy_genre);
@@ -150,6 +153,10 @@ static void append_stream_json(struct jbuf *jb, const struct rp_daemon *d,
 	title_updated = s->title_updated;
 	bytes_in = s->bytes_in;
 	reconnects = s->reconnects;
+	fb_info = s->fb_active_info || (s->cfg.fallback_url[0] != '\0');
+	fb_last_probe = s->fb_last_probe;
+	fb_level_db = s->fb_level_db;
+	fb_on_air = s->fb_on_air;
 	pthread_mutex_unlock((pthread_mutex_t *)&s->meta_lock);
 
 	jb_puts(jb, "{");
@@ -164,6 +171,9 @@ static void append_stream_json(struct jbuf *jb, const struct rp_daemon *d,
 	}
 	jb_puts(jb, ",\"state\":"); jb_str(jb, state_str(st));
 	jb_puts(jb, ",\"source\":"); jb_str(jb, source);
+	if (source_label[0] != '\0') {
+		jb_puts(jb, ",\"source_label\":"); jb_str(jb, source_label);
+	}
 	jb_printf(jb, ",\"listeners\":%d", s->listener_count);
 	jb_puts(jb, ",\"content_type\":"); jb_str(jb, ctype);
 	jb_printf(jb, ",\"bitrate\":%d", bitrate);
@@ -174,6 +184,15 @@ static void append_stream_json(struct jbuf *jb, const struct rp_daemon *d,
 	jb_puts(jb, ",\"title\":");
 	if (title[0]) jb_str(jb, title); else jb_puts(jb, "null");
 	jb_printf(jb, ",\"title_updated\":%lld", (long long)title_updated);
+	if (fb_info) {
+		jb_puts(jb, ",\"fallback\":{");
+		jb_puts(jb, "\"mode\":");
+		jb_str(jb, s->cfg.fallback_mode[0] ? s->cfg.fallback_mode : "error");
+		jb_printf(jb, ",\"last_probe\":%lld", (long long)fb_last_probe);
+		jb_printf(jb, ",\"level_db\":%.1f", fb_level_db);
+		jb_printf(jb, ",\"on_air\":%s", fb_on_air ? "true" : "false");
+		jb_puts(jb, "}");
+	}
 	jb_printf(jb, ",\"bytes_in\":%llu", (unsigned long long)bytes_in);
 	jb_printf(jb, ",\"reconnects\":%u", reconnects);
 	if (d->cfg.status_show_urls) {
@@ -200,7 +219,19 @@ char *rp_status_build_all(const struct rp_daemon *d, size_t *out_len)
 	jb_printf(&jb, ",\"port\":%d", d->cfg.port);
 	jb_printf(&jb, ",\"listeners\":%d", d->total_listeners);
 	jb_printf(&jb, ",\"max_clients\":%d", d->cfg.max_clients);
-	jb_puts(&jb, "},\"ui\":{");
+	jb_puts(&jb, "}");
+
+	if (d->cfg.parent[0] != '\0') {
+		jb_puts(&jb, ",\"parent\":{");
+		jb_puts(&jb, "\"url\":"); jb_str(&jb, d->cfg.parent);
+		jb_puts(&jb, ",\"state\":");
+		jb_str(&jb, d->parent_state[0] ? d->parent_state : "connecting");
+		jb_printf(&jb, ",\"mirrored\":%s", d->cfg.parent_mirror ? "true" : "false");
+		jb_printf(&jb, ",\"last_sync\":%lld", (long long)d->parent_last_sync);
+		jb_puts(&jb, "}");
+	}
+
+	jb_puts(&jb, ",\"ui\":{");
 	jb_puts(&jb, "\"title\":"); jb_str(&jb, d->cfg.ui_title);
 	jb_puts(&jb, ",\"kicker\":");
 	if (d->cfg.ui_kicker[0]) jb_str(&jb, d->cfg.ui_kicker); else jb_puts(&jb, "null");
