@@ -1,99 +1,93 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-GB" class="js">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#f5f0e1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Radio Caroline Player</title>
-<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<meta name="theme-color" content="#142235">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="stylesheet" href="/assets/player.css">
+<script src="/assets/player.js" defer></script>
 </head>
 <body>
-<main class="sheet">
-
+<a class="skip" href="#player">Skip to the player</a>
+<div class="sheet">
   <header class="masthead">
-    <div class="title-block">
-      <div class="eyebrow">
-        <span class="onair" id="onair-dot" aria-hidden="true"></span>
-        <span id="ui-eyebrow">ONBOARDWIFI &middot; LIVE STREAMS</span>
+    <div class="brand">
+      <span class="onair" id="onair" aria-hidden="true"></span>
+      <div>
+        <p class="kicker" id="ui-kicker">OnboardWiFi &middot; Live streams</p>
+        <h1 class="title" id="ui-title">Radio Caroline <em>Player</em></h1>
       </div>
-      <h1 id="ui-title">Radio Caroline Player</h1>
     </div>
-    <svg class="rose" viewBox="0 0 100 100" aria-hidden="true">
-      <circle cx="50" cy="50" r="46" fill="none" stroke="currentColor" stroke-width="1"/>
-      <circle cx="50" cy="50" r="41" fill="none" stroke="currentColor" stroke-width="0.6" stroke-dasharray="1 3"/>
-      <circle cx="50" cy="50" r="14" fill="none" stroke="currentColor" stroke-width="0.8"/>
-      <path d="M50 4 L55 45 L50 50 L45 45 Z" fill="currentColor"/>
-      <path d="M50 96 L55 55 L50 50 L45 55 Z" fill="none" stroke="currentColor" stroke-width="1"/>
-      <path d="M96 50 L55 55 L50 50 L55 45 Z" fill="none" stroke="currentColor" stroke-width="1"/>
-      <path d="M4 50 L45 55 L50 50 L45 45 Z" fill="none" stroke="currentColor" stroke-width="1"/>
-      <path d="M50 50 L74 26 M50 50 L74 74 M50 50 L26 74 M50 50 L26 26" stroke="currentColor" stroke-width="0.8"/>
-      <circle cx="50" cy="50" r="3" fill="#f5f0e1" stroke="currentColor" stroke-width="1.2"/>
+    <svg class="rose" viewBox="-50 -50 100 100" aria-hidden="true" focusable="false">
+      <circle r="44" fill="none" stroke="currentColor" stroke-width="1"/>
+      <circle r="36" fill="none" stroke="currentColor" stroke-width=".6" stroke-dasharray="1.5 2.2"/>
+      <path d="M0-46 5-5 0 0Z" fill="currentColor"/><path d="M0-46-5-5 0 0Z" fill="none" stroke="currentColor" stroke-width=".8"/>
+      <path d="M0 46-5 5 0 0Z" fill="currentColor"/><path d="M0 46 5 5 0 0Z" fill="none" stroke="currentColor" stroke-width=".8"/>
+      <path d="M46 0 5 5 0 0Z" fill="currentColor"/><path d="M46 0 5-5 0 0Z" fill="none" stroke="currentColor" stroke-width=".8"/>
+      <path d="M-46 0-5-5 0 0Z" fill="currentColor"/><path d="M-46 0-5 5 0 0Z" fill="none" stroke="currentColor" stroke-width=".8"/>
+      <text y="-30" text-anchor="middle" font-size="9" fill="currentColor">N</text>
     </svg>
   </header>
 
-  <nav class="streams" id="stream-tabs" aria-label="Radio stations"></nav>
+  <main id="player" class="player">
+    <nav class="streams" id="stream-tabs" aria-label="Streams"></nav>
 
-  <figure class="banner">
-    <img id="banner-img" src="/assets/placeholder.svg" alt="Station banner">
-  </figure>
+    <figure class="banner">
+      <img id="banner" src="/img/mvcaroline.webp" alt="Station banner">
+    </figure>
 
-  <p class="logline" id="logline">
-    <span id="station-name">Loading stations&hellip;</span>
-    <span class="sep">&middot;</span>
-    <span id="stream-meta"></span>
-  </p>
+    <p class="logline" id="logline"><span id="logline-state">STANDBY</span><span class="sep"> &middot; </span><span id="logline-station">STREAM</span><span id="logline-meta"></span></p>
 
-  <section class="deck" aria-label="Player controls">
-    <button type="button" class="play" id="playBtn" aria-label="Play" aria-pressed="false">
-      <svg class="ic-play" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>
-      <svg class="ic-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-    </button>
-    <div class="deck-mid">
-      <div class="deck-state" id="deck-state">Press play to listen</div>
-      <div class="vol-wrap">
-        <button type="button" class="mute" id="muteBtn" aria-label="Mute" aria-pressed="false">
-          <svg class="ic-vol" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.49 4.49 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/>
-          </svg>
-          <svg class="ic-muted" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/>
-          </svg>
-        </button>
-        <input id="vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+    <div class="deck">
+      <button type="button" class="play" id="playBtn" aria-label="Play" aria-pressed="false">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z" fill="currentColor"/></svg>
+      </button>
+      <div class="deck__info">
+        <h2 class="station" id="station-name">Loading stations&hellip;</h2>
+        <p class="player-title" id="player-title"></p>
       </div>
+      <label class="volume" id="volume-wrap"><span>Volume</span><input type="range" id="volume" min="0" max="1" step="0.05" value="1"></label>
     </div>
-  </section>
 
-  <p id="status" class="status" role="status" hidden>Reconnecting&hellip; Please wait</p>
-  <p id="fallback-note" class="fallback-note" role="status" hidden></p>
+    <div id="stream-loading" class="loading" role="status" aria-live="polite" hidden>
+      <span id="stream-loading-label">Loading stream&hellip;</span>
+      <span class="loading__track"><span id="stream-loading-bar"></span></span>
+    </div>
+    <p id="status" class="reconnecting" role="status" aria-live="polite" hidden>Reconnecting&hellip;</p>
+    <p id="stream-error" class="error" role="alert" hidden></p>
+    <p id="north-status" class="north-status" aria-live="polite"></p>
 
-  <section class="nowplaying" aria-label="Now playing">
-    <span class="label">Now playing</span>
-    <span class="track" id="track">Live broadcast</span>
-  </section>
+    <section class="nowplaying" aria-labelledby="np-label">
+      <h2 class="label" id="np-label">Now playing</h2>
+      <p id="track" aria-live="polite">Live broadcast</p>
+    </section>
 
-  <p class="clock">
-    <span class="label" id="clock-label">UK time</span>
-    <time id="digiclk">--:--:--</time>
-  </p>
+    <audio id="rp-audio" preload="none"></audio>
 
-  <div class="links">
+    <p class="hint">Audio may pause when screen turns off (power saving).<br>Wake screen or use notification controls to resume.</p>
+
+    <p class="clock"><span class="label" id="clock-label">UK time</span> <time id="digiclk">--:--:--</time></p>
+
     <div class="playlist-menu" id="playlist-menu">
-      <button type="button" class="playlist-btn" id="playlist-btn" aria-haspopup="true" aria-expanded="false">
-        Playlists <span class="caret" aria-hidden="true">&#9662;</span>
+      <button type="button" class="button playlist-btn" id="playlist-btn" aria-haspopup="true" aria-expanded="false">
+        Playlists <span aria-hidden="true">&#9662;</span>
       </button>
       <div class="playlist-dropdown" id="playlist-dropdown" role="menu" hidden>
         <a id="m3u-current" role="menuitem" href="/playlist.m3u" download="station.m3u">Download current station (.m3u)</a>
         <a id="m3u-all" role="menuitem" href="/playlist.m3u" download="radioproxy-playlist.m3u">Download playlist (.m3u)</a>
       </div>
     </div>
-    <span class="meta-right" id="meta-right">radioproxy</span>
-  </div>
+  </main>
 
-  <audio id="rp-audio" preload="none"></audio>
-
-</main>
-<script src="/assets/player.js"></script>
+  <footer class="foot">
+    <p class="foot__live" id="foot-live">All streams are live UK time.</p>
+    <p class="foot__by" id="foot-by">OnboardWiFi: By BlueWave.</p>
+    <p class="foot__small"><span id="version">radioproxy</span></p>
+  </footer>
+</div>
 </body>
 </html>

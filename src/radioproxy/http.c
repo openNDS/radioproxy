@@ -634,6 +634,12 @@ static enum MHD_Result access_handler(void *cls, struct MHD_Connection *conn,
 	if (strcmp(url, "/") == 0) {
 		return serve_static(conn, "index.html");
 	}
+	if (strcmp(url, "/favicon.svg") == 0) {
+		return serve_static(conn, "favicon.svg");
+	}
+	if (strcmp(url, "/favicon.ico") == 0) {
+		return serve_static(conn, "favicon.ico");
+	}
 	if (strncmp(url, "/assets/", 8) == 0) {
 		return serve_static(conn, url + 1);
 	}

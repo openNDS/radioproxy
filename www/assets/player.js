@@ -3,24 +3,28 @@
 
   var audio = document.getElementById('rp-audio');
   var playBtn = document.getElementById('playBtn');
-  var muteBtn = document.getElementById('muteBtn');
-  var volEl = document.getElementById('vol');
+  var volEl = document.getElementById('volume');
   var tabsEl = document.getElementById('stream-tabs');
-  var bannerImg = document.getElementById('banner-img');
+  var bannerImg = document.getElementById('banner');
   var titleEl = document.getElementById('ui-title');
-  var eyebrowEl = document.getElementById('ui-eyebrow');
-  var onairDot = document.getElementById('onair-dot');
+  var kickerEl = document.getElementById('ui-kicker');
+  var onairDot = document.getElementById('onair');
+  var loglineStateEl = document.getElementById('logline-state');
+  var loglineStationEl = document.getElementById('logline-station');
+  var loglineMetaEl = document.getElementById('logline-meta');
   var stationNameEl = document.getElementById('station-name');
-  var streamMetaEl = document.getElementById('stream-meta');
-  var deckStateEl = document.getElementById('deck-state');
+  var playerTitleEl = document.getElementById('player-title');
+  var loadingEl = document.getElementById('stream-loading');
   var statusEl = document.getElementById('status');
-  var fallbackEl = document.getElementById('fallback-note');
+  var errorEl = document.getElementById('stream-error');
+  var northStatusEl = document.getElementById('north-status');
   var trackEl = document.getElementById('track');
   var clockLabelEl = document.getElementById('clock-label');
   var clockEl = document.getElementById('digiclk');
   var m3uCurrent = document.getElementById('m3u-current');
   var m3uAll = document.getElementById('m3u-all');
-  var metaRightEl = document.getElementById('meta-right');
+  var footByEl = document.getElementById('foot-by');
+  var versionEl = document.getElementById('version');
   var playlistBtn = document.getElementById('playlist-btn');
   var playlistDropdown = document.getElementById('playlist-dropdown');
 
@@ -34,7 +38,7 @@
     lastAdvanceWall: Date.now()
   };
 
-  // Volume: default to 1.0 (100%) matching radioplayer v2.0.2
+  // Volume: default 1.0 (100%) matching radioplayer v2.0.2
   var savedVol = null;
   try { savedVol = localStorage.getItem('rp_vol'); } catch (e) {}
   var initVol = (savedVol !== null && !isNaN(parseFloat(savedVol))) ? parseFloat(savedVol) : 1.0;
@@ -42,28 +46,14 @@
   volEl.value = String(initVol);
   audio.volume = initVol;
 
-  function updateMuteUi() {
-    var muted = audio.muted || audio.volume === 0;
-    muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
-    muteBtn.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
-  }
-  updateMuteUi();
-
   volEl.addEventListener('input', function () {
     var v = parseFloat(volEl.value);
     if (isNaN(v)) v = 1.0;
     audio.volume = v;
-    if (v > 0 && audio.muted) audio.muted = false;
     try { localStorage.setItem('rp_vol', String(v)); } catch (e) {}
-    updateMuteUi();
   });
 
-  muteBtn.addEventListener('click', function () {
-    audio.muted = !audio.muted;
-    updateMuteUi();
-  });
-
-  // Playlists dropdown toggle
+  // Playlists dropdown
   function closeMenu() {
     playlistDropdown.hidden = true;
     playlistBtn.setAttribute('aria-expanded', 'false');
@@ -89,19 +79,6 @@
     }
   });
 
-  function setPlayingUi(on) {
-    state.playing = on;
-    playBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    playBtn.setAttribute('aria-label', on ? 'Stop' : 'Play');
-    onairDot.classList.toggle('live', on);
-    if (on) {
-      statusEl.hidden = true;
-      deckStateEl.textContent = 'Live stream playing';
-    } else {
-      deckStateEl.textContent = 'Press play to listen';
-    }
-  }
-
   function currentStreamObj() {
     for (var i = 0; i < state.streams.length; i++) {
       if (state.streams[i].id === state.current) return state.streams[i];
@@ -109,38 +86,66 @@
     return state.streams[0] || null;
   }
 
+  function updateBeacon(s) {
+    onairDot.classList.remove('is-live', 'is-fallback');
+    if (state.playing) {
+      if (s && s.source === 'fallback') {
+        onairDot.classList.add('is-fallback');
+        loglineStateEl.textContent = 'RELAY';
+      } else {
+        onairDot.classList.add('is-live');
+        loglineStateEl.textContent = 'ON AIR';
+      }
+    } else {
+      loglineStateEl.textContent = 'STANDBY';
+    }
+  }
+
+  function setPlayingUi(on) {
+    state.playing = on;
+    playBtn.classList.toggle('is-playing', on);
+    playBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    playBtn.setAttribute('aria-label', on ? 'Pause' : 'Play');
+    if (on) {
+      loadingEl.hidden = true;
+      statusEl.hidden = true;
+      errorEl.hidden = true;
+    }
+    updateBeacon(currentStreamObj());
+  }
+
   function updateStationUi(s) {
     if (!s) return;
-    stationNameEl.textContent = s.name || s.id;
-    var parts = [];
-    if (s.bitrate) parts.push(s.bitrate + ' kbps');
-    if (s.content_type && s.content_type.indexOf('aac') >= 0) parts.push('AAC');
-    else parts.push('MP3');
-    if (typeof s.listeners === 'number') {
-      parts.push(s.listeners + (s.listeners === 1 ? ' listener' : ' listeners'));
-    }
-    streamMetaEl.textContent = parts.join(' · ');
+    var tabLabel = (s.tab || s.id).toUpperCase();
+    loglineStationEl.textContent = tabLabel;
 
-    trackEl.textContent = s.title || 'Live broadcast';
+    var meta = [];
+    if (s.bitrate) meta.push(s.bitrate + ' kbps');
+    if (s.content_type && s.content_type.indexOf('aac') >= 0) meta.push('AAC');
+    else meta.push('MP3');
+    loglineMetaEl.textContent = ' · ' + meta.join(' ');
+
+    stationNameEl.textContent = s.name || s.id;
+    var subtitle = (s.name || s.id) + ' Player';
+    if (typeof s.listeners === 'number' && s.listeners > 0) {
+      subtitle += ' · ' + s.listeners + (s.listeners === 1 ? ' listener' : ' listeners');
+    }
+    playerTitleEl.textContent = subtitle;
+
+    trackEl.textContent = s.title || 'No track information available';
 
     if (s.source === 'fallback') {
-      fallbackEl.textContent = 'Primary feed off-air — now relaying ' +
-        (s.source_label || 'fallback stream');
-      fallbackEl.hidden = false;
+      northStatusEl.textContent = 'Primary feed off-air — now relaying ' +
+        (s.source_label || 'fallback stream') + '.';
     } else {
-      fallbackEl.hidden = true;
+      northStatusEl.textContent = '';
     }
 
-    var bannerUrl = s.banner || '/assets/placeholder.svg';
+    var bannerUrl = s.banner || '/img/mvcaroline.webp';
     if (bannerImg.getAttribute('data-src') !== bannerUrl) {
       bannerImg.setAttribute('data-src', bannerUrl);
       bannerImg.src = bannerUrl;
       bannerImg.alt = (s.name || s.id) + ' banner';
-      if (s.banner) {
-        document.documentElement.style.setProperty('--bg-banner', 'url("' + bannerUrl + '")');
-      } else {
-        document.documentElement.style.setProperty('--bg-banner', 'none');
-      }
     }
 
     m3uCurrent.href = '/' + encodeURIComponent(s.id) + '.m3u';
@@ -148,21 +153,23 @@
     m3uCurrent.textContent = 'Download ' + (s.name || s.id) + ' (.m3u)';
     m3uAll.href = '/playlist.m3u';
     m3uAll.setAttribute('download', 'radioproxy-playlist.m3u');
+
+    updateBeacon(s);
   }
 
   function renderTabs() {
     tabsEl.innerHTML = '';
     state.streams.forEach(function (s) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = s.tab || s.id;
-      btn.title = s.name || s.id;
-      if (s.id === state.current) btn.classList.add('active');
-      if (s.source === 'fallback') btn.classList.add('fallback');
-      btn.addEventListener('click', function () {
+      var a = document.createElement('a');
+      a.href = '?stream=' + encodeURIComponent(s.id);
+      a.textContent = s.tab || s.id;
+      a.title = s.name || s.id;
+      if (s.id === state.current) a.setAttribute('aria-current', 'page');
+      a.addEventListener('click', function (ev) {
+        ev.preventDefault();
         selectStream(s.id, state.playing);
       });
-      tabsEl.appendChild(btn);
+      tabsEl.appendChild(a);
     });
   }
 
@@ -171,13 +178,16 @@
     state.lastAdvance = 0;
     state.lastAdvanceWall = Date.now();
     statusEl.hidden = true;
-    deckStateEl.textContent = 'Connecting…';
+    errorEl.hidden = true;
+    loadingEl.hidden = false;
+    loglineStateEl.textContent = 'TUNING';
     audio.pause();
     audio.src = '/stream/' + encodeURIComponent(id) + '?_t=' + Date.now();
     audio.load();
     audio.play().then(function () {
       setPlayingUi(true);
     }).catch(function () {
+      loadingEl.hidden = true;
       setPlayingUi(false);
     });
   }
@@ -187,13 +197,14 @@
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
+    loadingEl.hidden = true;
     statusEl.hidden = true;
     setPlayingUi(false);
   }
 
   function selectStream(id, autoPlay) {
     state.current = id;
-    try { history.replaceState(null, '', '#' + encodeURIComponent(id)); } catch (e) {}
+    try { history.replaceState(null, '', '?stream=' + encodeURIComponent(id)); } catch (e) {}
     renderTabs();
     updateStationUi(currentStreamObj());
     if (autoPlay) startStream(id);
@@ -214,6 +225,7 @@
     if (audio.currentTime > state.lastAdvance + 0.1) {
       state.lastAdvance = audio.currentTime;
       state.lastAdvanceWall = Date.now();
+      loadingEl.hidden = true;
       statusEl.hidden = true;
     }
   });
@@ -228,6 +240,7 @@
   });
   audio.addEventListener('error', function () {
     if (!state.userPaused && state.playing) {
+      loadingEl.hidden = true;
       statusEl.hidden = false;
       setTimeout(function () {
         if (!state.userPaused && state.current) startStream(state.current);
@@ -245,7 +258,7 @@
     }
   }, 4000);
 
-  // Clock: "UK time" when Europe/London (matches radioplayer v2.0.2), else configured tz
+  // Clock: "UK time" when Europe/London, else configured tz
   function formatClockLabel(tz) {
     if (!tz || tz === 'Europe/London') return 'UK time';
     return tz.replace(/^.*\//, '').replace(/_/g, ' ') + ' time';
@@ -268,6 +281,21 @@
   tickClock();
   setInterval(tickClock, 1000);
 
+  function setTitle(rawTitle) {
+    if (!rawTitle) return;
+    document.title = rawTitle;
+    var m = rawTitle.match(/^(.*)\s+(Player)$/i);
+    if (m) {
+      titleEl.innerHTML = '';
+      titleEl.appendChild(document.createTextNode(m[1] + ' '));
+      var em = document.createElement('em');
+      em.textContent = m[2];
+      titleEl.appendChild(em);
+    } else {
+      titleEl.textContent = rawTitle;
+    }
+  }
+
   // Poll /status every 5 s
   function pollStatus() {
     fetch('/status', { cache: 'no-store' })
@@ -275,22 +303,22 @@
       .then(function (data) {
         var ui = data.ui || {};
         var rp = data.radioproxy || {};
-        if (ui.title) {
-          titleEl.textContent = ui.title;
-          document.title = ui.title;
-        }
-        if (ui.kicker) eyebrowEl.textContent = ui.kicker;
+        if (ui.title) setTitle(ui.title);
+        if (ui.kicker) kickerEl.textContent = ui.kicker;
         if (ui.clock_tz) state.tz = ui.clock_tz;
+        if (ui.footer) footByEl.textContent = ui.footer;
         if (rp.version) {
-          metaRightEl.textContent = 'radioproxy ' + rp.version +
+          versionEl.textContent = 'radioproxy ' + rp.version +
             (rp.role ? ' (' + rp.role + ')' : '');
         }
         state.streams = Array.isArray(data.streams) ? data.streams : [];
         if (!state.current && state.streams.length > 0) {
+          var qStream = new URLSearchParams(location.search).get('stream') || '';
           var hashId = (location.hash || '').replace(/^#/, '');
-          var foundHash = state.streams.some(function (s) { return s.id === hashId; });
+          var pick = qStream || hashId;
+          var foundPick = pick && state.streams.some(function (s) { return s.id === pick; });
           var foundDef = ui.default_stream && state.streams.some(function (s) { return s.id === ui.default_stream; });
-          state.current = foundHash ? hashId : (foundDef ? ui.default_stream : state.streams[0].id);
+          state.current = foundPick ? pick : (foundDef ? ui.default_stream : state.streams[0].id);
         }
         renderTabs();
         updateStationUi(currentStreamObj());
