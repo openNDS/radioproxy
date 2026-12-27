@@ -166,6 +166,9 @@ static const char *parse_stream_obj(const char *p, struct rp_parent_stream *ps)
 			double v = 0;
 			p = parse_number_double(p, &v);
 			ps->order = (int)v;
+		} else if (strcmp(key, "banner") == 0 && *p == '"') {
+			ps->has_banner = 1;
+			p = skip_value(p);
 		} else if (strcmp(key, "source") == 0 && *p == '"') {
 			p = parse_string(p, ps->source, sizeof(ps->source));
 		} else if (strcmp(key, "source_label") == 0 && *p == '"') {
@@ -302,6 +305,7 @@ void rp_parent_apply_status(struct rp_daemon *d, const char *json, int ok)
 				 ps->tab[0] ? ps->tab : s->cfg.name);
 			s->cfg.order = ps->order > 0 ? ps->order : d->num_streams * 10;
 			s->mirrored = 1;
+			s->parent_has_banner = ps->has_banner;
 			s->state = STREAM_IDLE;
 			snprintf(s->source, sizeof(s->source), "parent");
 			snprintf(s->content_type, sizeof(s->content_type), "%s",
@@ -314,6 +318,7 @@ void rp_parent_apply_status(struct rp_daemon *d, const char *json, int ok)
 			continue;
 		}
 
+		if (ps->has_banner) { s->parent_has_banner = 1; }
 		/* Sync live metadata from parent when this stream is using the parent */
 		pthread_mutex_lock(&s->meta_lock);
 		if (strcmp(s->source, "parent") == 0 || s->state == STREAM_IDLE) {

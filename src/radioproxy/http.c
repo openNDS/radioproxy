@@ -18,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <curl/curl.h>
 #include <microhttpd.h>
 
 #ifdef HAVE_OPENWRT
@@ -172,6 +173,168 @@ static enum MHD_Result serve_static(struct MHD_Connection *conn, const char *rel
 	ret = MHD_queue_response(conn, MHD_HTTP_OK, resp);
 	MHD_destroy_response(resp);
 	return ret;
+}
+
+
+struct banner_dl {
+	uint8_t *data;
+	size_t len;
+	size_t cap;
+	char ctype[64];
+};
+
+static size_t banner_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata)
+{
+	struct banner_dl *dl = userdata;
+	size_t total = size * nmemb;
+
+	if (dl->len + total > 524288) {
+		return 0; /* cap cached banner at 512 KiB */
+	}
+	if (dl->len + total > dl->cap) {
+		size_t ncap = dl->cap ? dl->cap * 2 : 16384;
+		while (ncap < dl->len + total) ncap *= 2;
+		uint8_t *p = realloc(dl->data, ncap);
+		if (p == NULL) return 0;
+		dl->data = p;
+		dl->cap = ncap;
+	}
+	memcpy(dl->data + dl->len, ptr, total);
+	dl->len += total;
+	return total;
+}
+
+static enum MHD_Result serve_file_fd(struct MHD_Connection *conn, const char *full,
+				     const char *ctype, const char *cache_ctrl)
+{
+	struct stat st;
+	int fd;
+	struct MHD_Response *resp;
+	enum MHD_Result ret;
+
+	fd = open(full, O_RDONLY | O_CLOEXEC);
+	if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		if (fd >= 0) close(fd);
+		return MHD_NO;
+	}
+	resp = MHD_create_response_from_fd((size_t)st.st_size, fd);
+	if (resp == NULL) {
+		close(fd);
+		return MHD_NO;
+	}
+	MHD_add_response_header(resp, "Content-Type", ctype ? ctype : mime_for_path(full));
+	MHD_add_response_header(resp, "Cache-Control", cache_ctrl);
+	ret = MHD_queue_response(conn, MHD_HTTP_OK, resp);
+	MHD_destroy_response(resp);
+	return ret;
+}
+
+static enum MHD_Result serve_banner(struct MHD_Connection *conn, const char *stream_id)
+{
+	struct rp_stream *s = rp_find_stream(stream_id);
+	char full[PATH_MAX];
+	static const char *const exts[] = { "", ".webp", ".jpg", ".png", ".svg" };
+
+	if (s == NULL) {
+		return send_text(conn, MHD_HTTP_NOT_FOUND, "text/plain", "not found\n", 10);
+	}
+
+	/* 1. Local banner from <www_root>/img/ */
+	if (s->cfg.banner[0] != '\0') {
+		if (strstr(s->cfg.banner, "..") != NULL || strchr(s->cfg.banner, '/') != NULL) {
+			return send_text(conn, MHD_HTTP_FORBIDDEN, "text/plain", "forbidden\n", 10);
+		}
+		for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); i++) {
+			snprintf(full, sizeof(full), "%s/img/%s%s",
+				 rp.cfg.www_root, s->cfg.banner, exts[i]);
+			struct stat st;
+			if (stat(full, &st) == 0 && S_ISREG(st.st_mode)) {
+				enum MHD_Result r = serve_file_fd(conn, full, NULL, "public, max-age=86400");
+				if (r == MHD_YES) return MHD_YES;
+			}
+		}
+	}
+
+	/* 2. CPE parent banner cache under /tmp/radioproxy/banners/ */
+	if (rp.cfg.parent[0] != '\0') {
+		char cache_bin[256], cache_ct[256], ctype[64] = "image/webp";
+		struct stat st;
+
+		snprintf(cache_bin, sizeof(cache_bin), "/tmp/radioproxy/banners/%s.bin", s->cfg.id);
+		snprintf(cache_ct, sizeof(cache_ct), "/tmp/radioproxy/banners/%s.ctype", s->cfg.id);
+
+		if (stat(cache_bin, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+			FILE *cf = fopen(cache_ct, "r");
+			if (cf != NULL) {
+				if (fgets(ctype, sizeof(ctype), cf) != NULL) {
+					size_t n = strlen(ctype);
+					while (n > 0 && (ctype[n - 1] == '\n' || ctype[n - 1] == '\r')) {
+						ctype[--n] = '\0';
+					}
+				}
+				fclose(cf);
+			}
+			enum MHD_Result r = serve_file_fd(conn, cache_bin, ctype, "public, max-age=3600");
+			if (r == MHD_YES) return MHD_YES;
+		}
+
+		/* Fetch once from parent and cache */
+		CURL *easy = curl_easy_init();
+		if (easy != NULL) {
+			struct banner_dl dl;
+			char url[384];
+			memset(&dl, 0, sizeof(dl));
+			snprintf(url, sizeof(url), "%s/banner/%s", rp.cfg.parent, s->cfg.id);
+			curl_easy_setopt(easy, CURLOPT_URL, url);
+			curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
+			curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 2L);
+			curl_easy_setopt(easy, CURLOPT_TIMEOUT, 3L);
+			curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
+			curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
+			curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, rp.cfg.tls_verify ? 1L : 0L);
+			curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, rp.cfg.tls_verify ? 2L : 0L);
+			curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, banner_write_cb);
+			curl_easy_setopt(easy, CURLOPT_WRITEDATA, &dl);
+
+			CURLcode res = curl_easy_perform(easy);
+			const char *ct = NULL;
+			if (res == CURLE_OK && dl.len > 0) {
+				curl_easy_getinfo(easy, CURLINFO_CONTENT_TYPE, &ct);
+				if (ct != NULL && ct[0] != '\0') {
+					snprintf(ctype, sizeof(ctype), "%s", ct);
+				}
+				mkdir("/tmp/radioproxy", 0755);
+				mkdir("/tmp/radioproxy/banners", 0755);
+				FILE *bf = fopen(cache_bin, "wb");
+				if (bf != NULL) {
+					fwrite(dl.data, 1, dl.len, bf);
+					fclose(bf);
+				}
+				FILE *cf = fopen(cache_ct, "w");
+				if (cf != NULL) {
+					fprintf(cf, "%s\n", ctype);
+					fclose(cf);
+				}
+				curl_easy_cleanup(easy);
+
+				struct MHD_Response *resp = MHD_create_response_from_buffer(
+					dl.len, dl.data, MHD_RESPMEM_MUST_FREE);
+				if (resp == NULL) {
+					free(dl.data);
+					return MHD_NO;
+				}
+				MHD_add_response_header(resp, "Content-Type", ctype);
+				MHD_add_response_header(resp, "Cache-Control", "public, max-age=3600");
+				enum MHD_Result r = MHD_queue_response(conn, MHD_HTTP_OK, resp);
+				MHD_destroy_response(resp);
+				return r;
+			}
+			free(dl.data);
+			curl_easy_cleanup(easy);
+		}
+	}
+
+	return send_text(conn, MHD_HTTP_NOT_FOUND, "text/plain", "not found\n", 10);
 }
 
 static void client_addr_str(struct MHD_Connection *conn, char *out, size_t cap)
@@ -343,11 +506,17 @@ static enum MHD_Result access_handler(void *cls, struct MHD_Connection *conn,
 			}
 		}
 	}
+	if (strncmp(url, "/banner/", 8) == 0) {
+		return serve_banner(conn, url + 8);
+	}
 	if (strcmp(url, "/") == 0) {
 		return serve_static(conn, "index.html");
 	}
 	if (strncmp(url, "/assets/", 8) == 0) {
-		return serve_static(conn, url + 8);
+		return serve_static(conn, url + 1);
+	}
+	if (strncmp(url, "/img/", 5) == 0) {
+		return serve_static(conn, url + 1);
 	}
 
 	return send_text(conn, MHD_HTTP_NOT_FOUND, "text/plain", "not found\n", 10);

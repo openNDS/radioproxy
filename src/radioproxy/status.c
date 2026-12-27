@@ -164,7 +164,7 @@ static void append_stream_json(struct jbuf *jb, const struct rp_daemon *d,
 	jb_puts(jb, ",\"tab\":"); jb_str(jb, s->cfg.tab);
 	jb_puts(jb, ",\"name\":"); jb_str(jb, s->cfg.name);
 	jb_printf(jb, ",\"order\":%d", s->cfg.order);
-	if (s->cfg.banner[0] != '\0') {
+	if (s->cfg.banner[0] != '\0' || s->parent_has_banner) {
 		char bpath[128];
 		snprintf(bpath, sizeof(bpath), "/banner/%s", s->cfg.id);
 		jb_puts(jb, ",\"banner\":"); jb_str(jb, bpath);

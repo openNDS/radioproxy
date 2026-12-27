@@ -179,6 +179,7 @@ struct rp_parent_stream {
 	char icy_genre[128];
 	char title[RADIOPROXY_TITLE_MAX];
 	time_t title_updated;
+	int has_banner;
 	int has_fallback;
 	char fb_mode[16];
 	time_t fb_last_probe;
@@ -217,6 +218,7 @@ struct rp_stream {
 	struct rp_ring ring;
 	int ring_allocated;
 	int mirrored;
+	int parent_has_banner;
 
 	pthread_mutex_t meta_lock;
 	enum rp_stream_state state;

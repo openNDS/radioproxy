@@ -207,6 +207,7 @@ config stream 'north'
 	option probe_interval '2'
 	option probe_seconds '1'
 	option silence_threshold '-40'
+	option banner 'mvcaroline.webp'
 	option order '20'
 """
     with open(os.path.join(portal_confdir, "radioproxy"), "w") as f:
@@ -453,7 +454,32 @@ config stream 'north'
             "mirrored streams, live title sync, HTTP 508 loop guard)"
         )
 
-        print("All 9 end-to-end integration tests passed!")
+        # 10. Web UI, static assets, and Portal -> CPE /banner/<id> proxy/cache
+        with urllib.request.urlopen(f"{base}/", timeout=5) as r:
+            html = r.read().decode("utf-8")
+            assert "text/html" in r.headers.get("Content-Type", "")
+            assert "/assets/player.js" in html and "/assets/player.css" in html
+        with urllib.request.urlopen(f"{base}/assets/player.css", timeout=5) as r:
+            assert "text/css" in r.headers.get("Content-Type", "")
+            assert "--paper" in r.read().decode("utf-8")
+        with urllib.request.urlopen(f"{base}/assets/player.js", timeout=5) as r:
+            assert "javascript" in r.headers.get("Content-Type", "")
+            assert "/status" in r.read().decode("utf-8")
+        with open("www/img/mvcaroline.webp", "rb") as bf:
+            expected_banner = bf.read()
+        with urllib.request.urlopen(f"{base}/banner/north", timeout=5) as r:
+            assert "image/webp" in r.headers.get("Content-Type", "")
+            assert r.read() == expected_banner
+        cache_bin = "/tmp/radioproxy/banners/north.bin"
+        if os.path.exists(cache_bin):
+            os.remove(cache_bin)
+        with urllib.request.urlopen(f"{cpe_base}/banner/north", timeout=5) as r:
+            assert "image/webp" in r.headers.get("Content-Type", "")
+            assert r.read() == expected_banner
+        assert os.path.exists(cache_bin) and os.path.getsize(cache_bin) == len(expected_banner)
+        print("  [PASS] 10. Web UI (/), /assets/*, and Portal -> CPE /banner/<id> proxy/cache verified")
+
+        print("All 10 end-to-end integration tests passed!")
     finally:
         STATE.stop_event.set()
         for p in (cpe_proc, portal_proc):

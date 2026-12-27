@@ -1,0 +1,256 @@
+/* radioproxy embedded player: Caroline on a sea chart (BlueWave house style) */
+:root {
+  --paper: #f2eee3;
+  --paper-2: #ebe5d5;
+  --ink: #142235;
+  --ink-soft: #3b4a5e;
+  --sea: #1b4f86;
+  --signal: #c8102e;
+  --live: #1f7a4d;
+  --rule: rgba(20, 34, 53, .16);
+  --serif: "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: clamp(1rem, .96rem + .2vw, 1.1rem);
+  line-height: 1.5;
+  min-height: 100vh;
+  background-color: var(--paper-2);
+  background-image:
+    linear-gradient(var(--rule) 1px, transparent 1px),
+    linear-gradient(90deg, var(--rule) 1px, transparent 1px),
+    url("/img/bg-faded.webp");
+  background-size: 120px 120px, 120px 120px, cover;
+  background-position: -1px -1px, -1px -1px, center;
+  background-attachment: scroll, scroll, fixed;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(.75rem, 3vw, 2rem);
+}
+
+.sheet {
+  width: 100%;
+  max-width: 860px;
+  background: rgba(242, 238, 227, .95);
+  border: 2px solid var(--ink);
+  box-shadow: 0 0 0 4px var(--paper), 0 0 0 5px var(--ink), 0 18px 40px rgba(20, 34, 53, .22);
+  padding: clamp(1rem, 3vw, 1.75rem);
+}
+
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: .9rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.mast-left { display: flex; flex-direction: column; gap: .2rem; }
+
+.kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  font-family: var(--mono);
+  font-size: .75rem;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.dot {
+  width: .62rem;
+  height: .62rem;
+  border-radius: 50%;
+  background: #8b949e;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.dot.live { background: var(--live); box-shadow: 0 0 0 3px rgba(31, 122, 77, .22); }
+.dot.fallback { background: var(--signal); box-shadow: 0 0 0 3px rgba(200, 16, 46, .22); }
+
+h1 {
+  margin: 0;
+  font-size: clamp(1.35rem, 1.1rem + 1.2vw, 1.95rem);
+  font-weight: 700;
+  letter-spacing: -.01em;
+}
+h1 em { font-style: italic; color: var(--sea); }
+
+.compass {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  color: var(--ink);
+  opacity: .8;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: 1rem 0;
+}
+
+.tab-btn {
+  font-family: var(--mono);
+  font-size: .8rem;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: .5rem .95rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-bottom-width: 3px;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.tab-btn:hover { background: var(--paper-2); }
+.tab-btn.active {
+  background: var(--ink);
+  color: var(--paper);
+  border-bottom-color: var(--signal);
+}
+
+.deck {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+@media (min-width: 680px) {
+  .deck.has-banner { grid-template-columns: 1.05fr 1fr; }
+}
+
+.banner-wrap {
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  border: 1px solid var(--ink);
+  background: var(--paper-2);
+  overflow: hidden;
+  display: none;
+}
+.banner-wrap.visible { display: block; }
+.banner-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.controls-col { display: flex; flex-direction: column; gap: .75rem; }
+
+.logline {
+  font-family: var(--mono);
+  font-size: .76rem;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--sea);
+  border-bottom: 1px dashed var(--rule);
+  padding-bottom: .4rem;
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: .9rem;
+}
+
+.play-btn {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform .1s, background .15s;
+}
+.play-btn:hover { background: var(--sea); border-color: var(--sea); }
+.play-btn.playing { background: var(--signal); border-color: var(--signal); }
+.play-btn:active { transform: scale(.96); }
+
+.station-info { min-width: 0; flex: 1; }
+.station-name { font-size: 1.2rem; font-weight: 700; line-height: 1.2; }
+.station-sub {
+  font-family: var(--mono);
+  font-size: .76rem;
+  color: var(--ink-soft);
+  margin-top: .2rem;
+}
+
+.vol-row {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  font-family: var(--mono);
+  font-size: .75rem;
+  color: var(--ink-soft);
+}
+.vol-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--sea);
+  cursor: pointer;
+}
+
+.notice {
+  font-size: .88rem;
+  padding: .5rem .75rem;
+  border-left: 3px solid var(--signal);
+  background: rgba(200, 16, 46, .08);
+  color: var(--ink);
+  display: none;
+}
+.notice.visible { display: block; }
+
+.now-box {
+  border: 1px solid var(--rule);
+  background: rgba(235, 229, 213, .7);
+  padding: .65rem .85rem;
+}
+.now-label {
+  font-family: var(--mono);
+  font-size: .68rem;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.now-title {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: .15rem;
+  word-break: break-word;
+}
+
+.foot {
+  margin-top: 1.15rem;
+  padding-top: .75rem;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem 1rem;
+  font-family: var(--mono);
+  font-size: .74rem;
+  color: var(--ink-soft);
+}
+.foot a { color: var(--sea); text-decoration: none; border-bottom: 1px dotted var(--sea); }
+.foot a:hover { color: var(--signal); border-bottom-color: var(--signal); }
+.foot-links { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+
+audio.native-hidden { display: none; }
