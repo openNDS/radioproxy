@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "radioproxy.h"
 
@@ -140,7 +143,7 @@ static void test_config_and_status_json(void)
 	FILE *f = fopen(tmpcfg, "w");
 	assert(f != NULL);
 	fprintf(f,
-		"config radioproxy 'general'\n"
+		"config radioproxy 'setup'\n"
 		"\toption port '2469'\n"
 		"\toption ui_title 'Test \"Radio\"'\n"
 		"config stream 'beta'\n"
@@ -317,6 +320,87 @@ static void test_parent_status_mirroring(void)
 	printf("  [PASS] test_parent_status_mirroring\n");
 }
 
+
+static void test_uci_restage_and_delta_overlay(void)
+{
+	char cmd[256];
+	int level = 3;
+	int deleted = 0;
+	char dir[] = "/tmp/rp-uci-test-XXXXXX";
+	char confdir[256];
+	char savedir[256];
+	char path[320];
+	FILE *f;
+	int got = -1;
+
+	assert(rp_uci_restage_command("-radioproxy.setup.hostname", cmd, sizeof(cmd)) == 0);
+	assert(strcmp(cmd, "delete radioproxy.setup.hostname") == 0);
+
+	assert(rp_uci_restage_command("radioproxy.north.alias+='extra'", cmd, sizeof(cmd)) == 0);
+	assert(strcmp(cmd, "add_list radioproxy.north.alias='extra'") == 0);
+
+	assert(rp_uci_restage_command("radioproxy.north.alias-='extra'", cmd, sizeof(cmd)) == 0);
+	assert(strcmp(cmd, "del_list radioproxy.north.alias='extra'") == 0);
+
+	assert(rp_uci_restage_command("radioproxy.setup.port='2470'", cmd, sizeof(cmd)) == 0);
+	assert(strcmp(cmd, "set radioproxy.setup.port='2470'") == 0);
+
+	assert(rp_uci_change_is_option("radioproxy.setup.debuglevel='1'", "radioproxy.setup.debuglevel") == 1);
+	assert(rp_uci_change_is_option("-radioproxy.setup.debuglevel", "radioproxy.setup.debuglevel") == 1);
+	assert(rp_uci_change_is_option("radioproxy.setup.debuglevel_extra='1'", "radioproxy.setup.debuglevel") == 0);
+	assert(rp_uci_change_is_option("radioproxy.setup.port='2469'", "radioproxy.setup.debuglevel") == 0);
+
+	rp_uci_apply_delta_debuglevel("radioproxy.setup.debuglevel='1'", &level, &deleted);
+	assert(level == 1 && deleted == 0);
+	rp_uci_apply_delta_debuglevel("radioproxy.setup.port='2470'", &level, &deleted);
+	assert(level == 1);
+	rp_uci_apply_delta_debuglevel("-radioproxy.setup.debuglevel", &level, &deleted);
+	assert(level == 3 && deleted == 1);
+	rp_uci_apply_delta_debuglevel("radioproxy.setup.debuglevel='9'", &level, &deleted);
+	assert(level == 3);
+
+	assert(rp_debuglevel_clamp(-4) == 0);
+	assert(rp_debuglevel_clamp(8) == 3);
+	assert(rp_debuglevel_parse("2", &got) == 0 && got == 2);
+	assert(rp_debuglevel_parse("4", &got) != 0);
+	assert(rp_debuglevel_parse("nope", &got) != 0);
+
+	assert(mkdtemp(dir) != NULL);
+	snprintf(confdir, sizeof(confdir), "%s/config", dir);
+	snprintf(savedir, sizeof(savedir), "%s/saved", dir);
+	assert(mkdir(confdir, 0755) == 0);
+	assert(mkdir(savedir, 0755) == 0);
+
+	snprintf(path, sizeof(path), "%s/radioproxy", confdir);
+	f = fopen(path, "w");
+	assert(f != NULL);
+	fprintf(f, "config radioproxy 'setup'\n\toption debuglevel '1'\n");
+	fclose(f);
+
+	setenv("RP_UCI_SAVEDIR", savedir, 1);
+	assert(rp_debuglevel_effective(confdir, &got) == 0);
+	assert(got == 1);
+
+	snprintf(path, sizeof(path), "%s/radioproxy", savedir);
+	f = fopen(path, "w");
+	assert(f != NULL);
+	fprintf(f, "radioproxy.setup.debuglevel='2'\n");
+	fclose(f);
+	assert(rp_debuglevel_effective(confdir, &got) == 0);
+	assert(got == 2);
+
+	f = fopen(path, "w");
+	assert(f != NULL);
+	fprintf(f, "-radioproxy.setup.debuglevel\n");
+	fclose(f);
+	assert(rp_debuglevel_effective(confdir, &got) == 0);
+	assert(got == 3);
+
+	unsetenv("RP_UCI_SAVEDIR");
+	tests_run++;
+	printf("  [PASS] test_uci_restage_and_delta_overlay\n");
+}
+
 int main(void)
 {
 	printf("Running radioproxy unit tests...\n");
@@ -325,6 +409,7 @@ int main(void)
 	test_config_and_status_json();
 	test_mp3_silence_detector();
 	test_parent_status_mirroring();
+	test_uci_restage_and_delta_overlay();
 	printf("All %d unit tests passed.\n", tests_run);
 	return 0;
 }

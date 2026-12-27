@@ -61,6 +61,7 @@ add_library(radioproxy_core STATIC
 	src/radioproxy/config.c
 	src/radioproxy/status.c
 	src/radioproxy/log.c
+	src/radioproxy/uci_ops.c
 )
 target_include_directories(radioproxy_core PUBLIC src/radioproxy)
 target_compile_definitions(radioproxy_core PUBLIC

@@ -309,7 +309,7 @@
         if (ui.footer) footByEl.textContent = ui.footer;
         if (rp.version) {
           versionEl.textContent = 'radioproxy ' + rp.version +
-            (rp.role ? ' (' + rp.role + ')' : '');
+            (rp.build_commit ? ' (' + rp.build_commit + ')' : '');
         }
         state.streams = Array.isArray(data.streams) ? data.streams : [];
         if (!state.current && state.streams.length > 0) {

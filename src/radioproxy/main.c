@@ -43,6 +43,7 @@ static int run_daemon(int argc, char **argv)
 	rp.started_at = time(NULL);
 	pthread_mutex_init(&rp.parent_inbox_lock, NULL);
 
+	rp_debuglevel_set_confdir(confdir);
 	int cfg_err = rp_config_load(&rp.cfg, confdir);
 	if (cfg_err != 0) {
 		rp_config_defaults(&rp.cfg);

@@ -20,7 +20,7 @@
 static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
 static char log_file[256];
 static int log_file_ok;
-static int log_debuglevel = 1;
+static int log_debuglevel = 3;
 static int log_max_entries = 500;
 static int log_listeners_on = 1;
 static int log_lines;
@@ -250,6 +250,13 @@ void rp_log_init(const struct rp_config *cfg)
 	last_msg[0] = '\0';
 	repeat_count = 0;
 	last_flush_time = time(NULL);
+	pthread_mutex_unlock(&log_lock);
+}
+
+void rp_log_set_level(int level)
+{
+	pthread_mutex_lock(&log_lock);
+	log_debuglevel = rp_debuglevel_clamp(level);
 	pthread_mutex_unlock(&log_lock);
 }
 

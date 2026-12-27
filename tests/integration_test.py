@@ -177,7 +177,7 @@ def main():
     if os.path.exists(log_path):
         os.remove(log_path)
 
-    portal_conf = f"""config radioproxy 'general'
+    portal_conf = f"""config radioproxy 'setup'
 	option enabled '1'
 	option port '{portal_port}'
 	option bind '127.0.0.1'
@@ -213,7 +213,7 @@ config stream 'north'
     with open(os.path.join(portal_confdir, "radioproxy"), "w") as f:
         f.write(portal_conf)
 
-    cpe_conf = f"""config radioproxy 'general'
+    cpe_conf = f"""config radioproxy 'setup'
 	option enabled '1'
 	option port '{cpe_port}'
 	option bind '127.0.0.1'
@@ -461,6 +461,7 @@ config stream 'north'
             assert "/assets/player.js" in html and "/assets/player.css" in html
             assert 'id="volume"' in html and 'value="1"' in html, "default volume must be 1 (100%)"
             assert 'href="/favicon.svg"' in html and 'href="/favicon.ico"' in html, "favicon links missing"
+            assert "BlueWave Projects and Services 2015-2026" in html, "copyright missing"
             assert "UK time" in html, "clock label must be UK time"
             assert 'id="playlist-btn"' in html and 'id="playlist-dropdown"' in html
             assert 'href="/status"' not in html, "player UI must not expose /status link"

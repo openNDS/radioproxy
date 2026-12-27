@@ -41,6 +41,28 @@ static struct uloop_timeout uloop_housekeeping_timer;
 
 static void schedule_mhd_timeout(void);
 
+void rp_debuglevel_poll(const char *confdir)
+{
+	static time_t last_poll;
+	time_t now = time(NULL);
+	int level;
+
+	if (last_poll != 0 && now - last_poll < 2) {
+		return;
+	}
+	last_poll = now;
+
+	if (rp_debuglevel_effective(confdir != NULL ? confdir : rp_debuglevel_confdir(), &level) != 0) {
+		return;
+	}
+	if (level != rp.cfg.debuglevel) {
+		rp.cfg.debuglevel = level;
+		rp_log_set_level(level);
+		RP_NOTICE("debuglevel changed to %d", level);
+	}
+}
+
+
 static int open_dual_stack_socket(int port, const char *netdev)
 {
 	struct sockaddr_in6 sin6;
@@ -694,6 +716,7 @@ static void uloop_mhd_timer_cb(struct uloop_timeout *t)
 static void uloop_housekeeping_cb(struct uloop_timeout *t)
 {
 	rp_clients_housekeeping(time(NULL));
+	rp_debuglevel_poll(NULL);
 	if (mhd != NULL) {
 		MHD_run(mhd);
 		schedule_mhd_timeout();
@@ -835,6 +858,7 @@ void rp_http_run(void)
 		if (now != last_hk) {
 			last_hk = now;
 			rp_clients_housekeeping(now);
+			rp_debuglevel_poll(NULL);
 			MHD_run(mhd);
 		}
 	}

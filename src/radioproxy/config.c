@@ -96,12 +96,12 @@ void rp_config_defaults(struct rp_config *cfg)
 	snprintf(cfg->ui_title, sizeof(cfg->ui_title), "Radio Caroline Player");
 	snprintf(cfg->www_root, sizeof(cfg->www_root), "/usr/share/radioproxy/www");
 	cfg->log_listeners = 1;
-	cfg->debuglevel = 1;
+	cfg->debuglevel = 3;
 	snprintf(cfg->log_mountpoint, sizeof(cfg->log_mountpoint), "/tmp");
 	cfg->max_log_entries = 500;
 }
 
-static void apply_general_option(struct rp_config *cfg, const char *k, const char *v)
+static void apply_setup_option(struct rp_config *cfg, const char *k, const char *v)
 {
 	if (strcmp(k, "enabled") == 0) cfg->enabled = atoi(v) != 0;
 	else if (strcmp(k, "port") == 0) cfg->port = atoi(v);
@@ -245,7 +245,7 @@ int rp_config_parse_file(struct rp_config *cfg, const char *path)
 {
 	FILE *f;
 	char line[1024];
-	int in_general = 0;
+	int in_setup = 0;
 	struct rp_stream_cfg *cur_stream = NULL;
 
 	f = fopen(path, "r");
@@ -261,7 +261,7 @@ int rp_config_parse_file(struct rp_config *cfg, const char *path)
 			continue;
 		}
 		if (strcmp(kw, "config") == 0) {
-			in_general = 0;
+			in_setup = 0;
 			cur_stream = NULL;
 			if (next_token(&p, a, sizeof(a)) == NULL) {
 				continue;
@@ -270,7 +270,7 @@ int rp_config_parse_file(struct rp_config *cfg, const char *path)
 				b[0] = '\0';
 			}
 			if (strcmp(a, "radioproxy") == 0) {
-				in_general = 1;
+				in_setup = 1;
 			} else if (strcmp(a, "stream") == 0 && valid_stream_id(b) &&
 				   cfg->num_streams < RADIOPROXY_MAX_STREAMS) {
 				cur_stream = &cfg->streams[cfg->num_streams++];
@@ -283,8 +283,8 @@ int rp_config_parse_file(struct rp_config *cfg, const char *path)
 			if (next_token(&p, b, sizeof(b)) == NULL) {
 				b[0] = '\0';
 			}
-			if (in_general) {
-				apply_general_option(cfg, a, b);
+			if (in_setup) {
+				apply_setup_option(cfg, a, b);
 			} else if (cur_stream != NULL) {
 				apply_stream_option(cur_stream, a, b);
 			}
@@ -333,7 +333,7 @@ int rp_config_load(struct rp_config *cfg, const char *confdir)
 			uci_foreach_element(&sec->options, oe) {
 				struct uci_option *opt = uci_to_option(oe);
 				if (opt->type == UCI_TYPE_STRING) {
-					apply_general_option(cfg, oe->name, opt->v.string);
+					apply_setup_option(cfg, oe->name, opt->v.string);
 				}
 			}
 		} else if (strcmp(sec->type, "stream") == 0 &&

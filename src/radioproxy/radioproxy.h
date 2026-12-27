@@ -13,7 +13,7 @@
 #include <time.h>
 
 #ifndef RADIOPROXY_VERSION
-#define RADIOPROXY_VERSION "1.0.0"
+#define RADIOPROXY_VERSION "1.0.0beta"
 #endif
 #ifndef RADIOPROXY_PACKAGE_VERSION
 #define RADIOPROXY_PACKAGE_VERSION "1.0.0_beta-r1"
@@ -164,6 +164,20 @@ void rp_config_defaults(struct rp_config *cfg);
 int rp_config_load(struct rp_config *cfg, const char *confdir);
 int rp_config_parse_file(struct rp_config *cfg, const char *path);
 
+int rp_debuglevel_clamp(int level);
+int rp_debuglevel_parse(const char *text, int *out);
+int rp_debuglevel_effective(const char *confdir, int *out);
+void rp_debuglevel_set_confdir(const char *confdir);
+const char *rp_debuglevel_confdir(void);
+void rp_debuglevel_poll(const char *confdir);
+void rp_uci_apply_delta_debuglevel(const char *line, int *level, int *deleted);
+int rp_uci_change_is_option(const char *line, const char *tuple);
+int rp_uci_restage_command(const char *line, char *out, size_t cap);
+int rp_uci_stage_option(const char *package, const char *section,
+			const char *option, const char *value);
+int rp_uci_commit_option(const char *package, const char *section,
+			const char *option, const char *value);
+
 /* ---------- Parent /status mirroring ---------- */
 
 struct rp_parent_stream {
@@ -270,6 +284,7 @@ extern struct rp_daemon rp;
 /* ---------- Logging ---------- */
 
 void rp_log_init(const struct rp_config *cfg);
+void rp_log_set_level(int level);
 void rp_log_close(void);
 void rp_log(enum rp_log_level level, const char *fmt, ...)
 	__attribute__((format(printf, 2, 3)));
