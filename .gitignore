@@ -1,0 +1,9 @@
+# Build outputs
+_build/
+build/
+*.o
+*.a
+*.so
+*.apk
+*.tar.gz
+*.sha256
