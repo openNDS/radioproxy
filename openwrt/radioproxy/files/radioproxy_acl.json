@@ -1,0 +1,13 @@
+{
+	"user": "radioproxy",
+	"publish": [
+		"radioproxy"
+	],
+	"access": {
+		"network.interface.*": {
+			"methods": [
+				"status"
+			]
+		}
+	}
+}

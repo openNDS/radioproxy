@@ -169,7 +169,7 @@ Switching source keeps listeners connected: the new source's audio is appended t
 
 ### 4.9 Cascading CPEs
 
-- `option parent 'http://<portal-ip>:<port>'` in `general`. The CPE fetches `<parent>/stream/<id>` for each station.
+- `option parent 'http://<portal-ip>:<port>'` in `setup`. The CPE fetches `<parent>/stream/<id>` for each station.
 - With `parent_mirror '1'` (default when a parent is set), the CPE reads `<parent>/status` every `parent_refresh` seconds (default 60) and builds its station list from it: ids, names, tabs, banners, order. Station ids are the same on every hop, so `/stream/<id>` maps straight through.
 - Local `config stream` sections on a CPE override mirrored fields (for example a banner) or add local-only stations.
 - `parent_fallback 'direct'`: if the parent cannot be reached, the CPE uses the station's own `url`/`fallback_url` if configured. `parent_fallback 'none'` returns 503 instead.
@@ -360,7 +360,7 @@ Goal: the same look and feel as the PHP Radio Player, driven entirely by `/statu
 |---|---|
 | Station tabs | `streams[]` from `/status`, ordered by `order`; `tab` label |
 | Banner | `banner` URL per stream; hidden if none |
-| Title, kicker, footer | `ui` object from UCI `general` |
+| Title, kicker, footer | `ui` object from UCI `setup` |
 | Audio source | `/stream/<id>` on the same origin |
 | Log line state | `TUNING` before playback; `LIVE` when `source` is primary; `ON AIR` / `<TAB> SILENT` for streams with a fallback |
 | North status line | Built from `fallback.on_air`, `level_db` and `source_label` |
@@ -380,7 +380,7 @@ Other UI points:
 
 ## 7. UCI schema: `/etc/config/radioproxy`
 
-### 7.1 `config radioproxy 'general'`
+### 7.1 `config radioproxy 'setup'`
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -410,7 +410,7 @@ Other UI points:
 | `ui_clock_tz` | unset | Show a clock in this time zone, e.g. `Europe/London` |
 | `www_root` | `/usr/share/radioproxy/www` | UI files; point elsewhere for a custom UI |
 | `log_listeners` | `1` | Log one line per listening session to radioproxy's own log file |
-| `debuglevel` | `1` | 0 errors, 1 notices, 2 info, 3 debug |
+| `debuglevel` | `3` | 0 errors, 1 notices, 2 info, 3 debug (default) |
 | `log_mountpoint` | `/tmp` | Log file location |
 | `max_log_entries` | `500` | Log file trim length |
 
@@ -438,7 +438,7 @@ The section name is the station id: lowercase letters, digits, `-` and `_`, used
 ### 7.3 Example: portal
 
 ```
-config radioproxy 'general'
+config radioproxy 'setup'
 	option enabled '1'
 	option port '2469'
 	option bind 'lan'
@@ -481,7 +481,7 @@ config stream 'flashback'
 ### 7.4 Example: cascading CPE
 
 ```
-config radioproxy 'general'
+config radioproxy 'setup'
 	option enabled '1'
 	option port '2469'
 	option bind 'lan'

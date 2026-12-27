@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en-GB" class="js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio Caroline Player</title>
+<meta name="theme-color" content="#142235">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" href="/favicon.ico" sizes="16x16">
+<link rel="stylesheet" href="/assets/player.css">
+<script src="/assets/player.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#player">Skip to the player</a>
+<div class="sheet">
+  <header class="masthead">
+    <div class="brand">
+      <span class="onair" id="onair" aria-hidden="true"></span>
+      <div>
+        <p class="kicker" id="ui-kicker">OnboardWiFi &middot; Live streams</p>
+        <h1 class="title" id="ui-title">Radio Caroline <em>Player</em></h1>
+      </div>
+    </div>
+    <div class="masthead-marks" aria-hidden="true">
+      <svg class="radioship" viewBox="0 0 40 40" focusable="false">
+        <g transform="translate(20.0 26.25) scale(0.5)" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M-30,8 q-5,-3 -8,-9 l9,1.5 h58 l7,-2.5 q-4,8 -10,10 z" fill="#142235" stroke="#142235" stroke-width="1.6"/>
+          <path d="M-27,1.5 h50" stroke="#f2eee3" stroke-width="1.2"/>
+          <path d="M-12,0 v-9 h13 v9 z" fill="#f2eee3" stroke="#142235" stroke-width="1.6"/>
+          <path d="M-14,-9 h17" stroke="#142235" stroke-width="1.8"/>
+          <rect x="-9" y="-6.5" width="3" height="3" fill="#1b4f86"/>
+          <rect x="-4" y="-6.5" width="3" height="3" fill="#1b4f86"/>
+          <path d="M14,0 v-6 h8 v6 z" fill="#f2eee3" stroke="#142235" stroke-width="1.5"/>
+          <path d="M-5.5,0 v-34 h1.6 v34 z" fill="#142235"/>
+          <path d="M-11,-27 h12" stroke="#142235" stroke-width="1.4"/>
+          <circle cx="-4.7" cy="-35.5" r="1.8" fill="#a3226f"/>
+          <path d="M-10,-33 a7,7 0 0 1 0,-7 M0,-33 a7,7 0 0 0 0,-7" fill="none" stroke="#a3226f" stroke-width="1.5"/>
+          <path d="M-14,-31 a12,12 0 0 1 0,-11 M4,-31 a12,12 0 0 0 0,-11" fill="none" stroke="#a3226f" stroke-width="1.3" opacity=".7"/>
+          <path d="M-36,15 q4,-3 8,0 t8,0 t8,0 t8,0 t8,0 t8,0 t8,0 t8,0 t8,0" fill="none" stroke="#1b4f86" stroke-width="1.3"/>
+        </g>
+      </svg>
+      <svg class="rose" viewBox="-50 -50 100 100" focusable="false">
+        <circle r="44" fill="none" stroke="currentColor" stroke-width="1"/>
+        <circle r="36" fill="none" stroke="currentColor" stroke-width=".6" stroke-dasharray="1.5 2.2"/>
+        <path d="M0-46 5-5 0 0Z" fill="currentColor"/><path d="M0-46-5-5 0 0Z" fill="none" stroke="currentColor" stroke-width=".8"/>
+        <path d="M0 46-5 5 0 0Z" fill="currentColor"/><path d="M0 46 5 5 0 0Z" fill="none" stroke="currentColor" stroke-width=".8"/>
+        <path d="M46 0 5 5 0 0Z" fill="currentColor"/><path d="M46 0 5-5 0 0Z" fill="none" stroke="currentColor" stroke-width=".8"/>
+        <path d="M-46 0-5-5 0 0Z" fill="currentColor"/><path d="M-46 0-5 5 0 0Z" fill="none" stroke="currentColor" stroke-width=".8"/>
+        <text y="-30" text-anchor="middle" font-size="9" fill="currentColor">N</text>
+      </svg>
+    </div>
+  </header>
+
+  <main id="player" class="player">
+    <nav class="streams" id="stream-tabs" aria-label="Streams"></nav>
+
+    <figure class="banner">
+      <img id="banner" src="/img/mvcaroline.webp" alt="Station banner">
+    </figure>
+
+    <p class="logline" id="logline"><span id="logline-state">STANDBY</span><span class="sep"> &middot; </span><span id="logline-station">STREAM</span><span id="logline-meta"></span></p>
+
+    <div class="deck">
+      <button type="button" class="play" id="playBtn" aria-label="Play" aria-pressed="false">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z" fill="currentColor"/></svg>
+      </button>
+      <div class="deck__info">
+        <h2 class="station" id="station-name">Loading stations&hellip;</h2>
+        <p class="player-title" id="player-title"></p>
+      </div>
+      <label class="volume" id="volume-wrap"><span>Volume</span><input type="range" id="volume" min="0" max="1" step="0.05" value="1"></label>
+    </div>
+
+    <div id="stream-loading" class="loading" role="status" aria-live="polite" hidden>
+      <span id="stream-loading-label">Loading stream&hellip;</span>
+      <span class="loading__track"><span id="stream-loading-bar"></span></span>
+    </div>
+    <p id="status" class="reconnecting" role="status" aria-live="polite" hidden>Reconnecting&hellip;</p>
+    <p id="stream-error" class="error" role="alert" hidden></p>
+    <p id="north-status" class="north-status" aria-live="polite"></p>
+
+    <section class="nowplaying" aria-labelledby="np-label">
+      <h2 class="label" id="np-label">Now playing</h2>
+      <p id="track" aria-live="polite">Live broadcast</p>
+    </section>
+
+    <audio id="rp-audio" preload="none"></audio>
+
+    <p class="hint">Audio may pause when screen turns off (power saving).<br>Wake screen or use notification controls to resume.</p>
+
+    <p class="clock"><span class="label" id="clock-label">UK time</span> <time id="digiclk">--:--:--</time></p>
+
+    <div class="playlist-menu" id="playlist-menu">
+      <button type="button" class="button playlist-btn" id="playlist-btn" aria-haspopup="true" aria-expanded="false">
+        Playlists <span aria-hidden="true">&#9662;</span>
+      </button>
+      <div class="playlist-dropdown" id="playlist-dropdown" role="menu" hidden>
+        <a id="m3u-current" role="menuitem" href="/playlist.m3u" download="station.m3u">Download current station (.m3u)</a>
+        <a id="m3u-all" role="menuitem" href="/playlist.m3u" download="radioproxy-playlist.m3u">Download playlist (.m3u)</a>
+      </div>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <p class="foot__live" id="foot-live">All streams are live UK time.</p>
+    <p class="foot__by" id="foot-by">OnboardWiFi: By BlueWave.</p>
+    <p class="foot__small"><span id="version">radioproxy 1.0.0beta</span><br>&copy; BlueWave Projects and Services 2015-2026</p>
+  </footer>
+</div>
+</body>
+</html>
