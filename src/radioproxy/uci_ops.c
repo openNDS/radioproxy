@@ -386,44 +386,10 @@ static void restore_radioproxy_config_mode(const char *package)
 	chmod("/etc/config/radioproxy", 0640);
 }
 
-static int quote_uci_value(const char *value, char *out, size_t cap)
-{
-	size_t o = 0;
-	size_t i;
-
-	if (cap < 3) {
-		return -1;
-	}
-	out[o++] = '\'';
-	for (i = 0; value[i] != '\0'; i++) {
-		if (value[i] == '\'') {
-			if (o + 4 >= cap) {
-				return -1;
-			}
-			out[o++] = '\'';
-			out[o++] = '\\';
-			out[o++] = '\'';
-			out[o++] = '\'';
-		} else {
-			if (o + 1 >= cap) {
-				return -1;
-			}
-			out[o++] = value[i];
-		}
-	}
-	if (o + 2 > cap) {
-		return -1;
-	}
-	out[o++] = '\'';
-	out[o] = '\0';
-	return 0;
-}
-
 int rp_uci_stage_option(const char *package, const char *section,
 			const char *option, const char *value)
 {
 	char tuple[192];
-	char quoted[512];
 	char assign[768];
 	char *argv[4];
 
@@ -431,11 +397,10 @@ int rp_uci_stage_option(const char *package, const char *section,
 	    !valid_uci_name(option) || value == NULL) {
 		return -1;
 	}
-	if (quote_uci_value(value, quoted, sizeof(quoted)) != 0) {
-		return -1;
-	}
+	/* execvp does not run a shell, so pass the value unquoted.
+	 * Quoting here would store the quote characters themselves. */
 	snprintf(tuple, sizeof(tuple), "%s.%s.%s", package, section, option);
-	snprintf(assign, sizeof(assign), "%s=%s", tuple, quoted);
+	snprintf(assign, sizeof(assign), "%s=%s", tuple, value);
 	argv[0] = "uci";
 	argv[1] = "set";
 	argv[2] = assign;

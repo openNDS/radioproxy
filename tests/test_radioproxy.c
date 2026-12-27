@@ -345,6 +345,10 @@ static void test_uci_restage_and_delta_overlay(void)
 	assert(rp_uci_restage_command("radioproxy.setup.port='2470'", cmd, sizeof(cmd)) == 0);
 	assert(strcmp(cmd, "set radioproxy.setup.port='2470'") == 0);
 
+	assert(rp_uci_restage_command("radioproxy.setup.idle_timeout='45'", cmd, sizeof(cmd)) == 0);
+	assert(strcmp(cmd, "set radioproxy.setup.idle_timeout='45'") == 0);
+	assert(strstr(cmd, "''") == NULL);
+
 	assert(rp_uci_change_is_option("radioproxy.setup.debuglevel='1'", "radioproxy.setup.debuglevel") == 1);
 	assert(rp_uci_change_is_option("-radioproxy.setup.debuglevel", "radioproxy.setup.debuglevel") == 1);
 	assert(rp_uci_change_is_option("radioproxy.setup.debuglevel_extra='1'", "radioproxy.setup.debuglevel") == 0);
@@ -352,8 +356,12 @@ static void test_uci_restage_and_delta_overlay(void)
 
 	rp_uci_apply_delta_debuglevel("radioproxy.setup.debuglevel='1'", &level, &deleted);
 	assert(level == 1 && deleted == 0);
+	rp_uci_apply_delta_debuglevel("radioproxy.setup.debuglevel='2'", &level, &deleted);
+	assert(level == 2 && deleted == 0);
+	rp_uci_apply_delta_debuglevel("radioproxy.setup.debuglevel=2", &level, &deleted);
+	assert(level == 2 && deleted == 0);
 	rp_uci_apply_delta_debuglevel("radioproxy.setup.port='2470'", &level, &deleted);
-	assert(level == 1);
+	assert(level == 2);
 	rp_uci_apply_delta_debuglevel("-radioproxy.setup.debuglevel", &level, &deleted);
 	assert(level == 3 && deleted == 1);
 	rp_uci_apply_delta_debuglevel("radioproxy.setup.debuglevel='9'", &level, &deleted);
