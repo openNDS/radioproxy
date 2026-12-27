@@ -160,6 +160,50 @@ int rp_ubus_resolve_iface_ip(const char *iface, char *ip_out, size_t ip_cap)
 	return ic.found ? 0 : -1;
 }
 
+
+static void iface_dev_cb(struct ubus_request *req, int type, struct blob_attr *msg)
+{
+	struct iface_ip_ctx *ic = req->priv;
+	struct blob_attr *cur;
+	int rem;
+
+	(void)type;
+	if (msg == NULL || ic == NULL) {
+		return;
+	}
+	blobmsg_for_each_attr(cur, msg, rem) {
+		const char *name = blobmsg_name(cur);
+		if (blobmsg_type(cur) == BLOBMSG_TYPE_STRING &&
+		    (strcmp(name, "l3_device") == 0 ||
+		     (!ic->found && strcmp(name, "device") == 0))) {
+			snprintf(ic->out, ic->cap, "%s", blobmsg_get_string(cur));
+			ic->found = 1;
+			if (strcmp(name, "l3_device") == 0) {
+				return;
+			}
+		}
+	}
+}
+
+int rp_ubus_resolve_iface_dev(const char *iface, char *dev_out, size_t dev_cap)
+{
+	struct ubus_context *ctx;
+	char objname[96];
+	uint32_t id;
+	struct iface_ip_ctx ic = { .out = dev_out, .cap = dev_cap, .found = 0 };
+
+	ctx = ubus_connect(NULL);
+	if (ctx == NULL) {
+		return -1;
+	}
+	snprintf(objname, sizeof(objname), "network.interface.%s", iface);
+	if (ubus_lookup_id(ctx, objname, &id) == 0) {
+		ubus_invoke(ctx, id, "status", NULL, iface_dev_cb, &ic, 2000);
+	}
+	ubus_free(ctx);
+	return ic.found ? 0 : -1;
+}
+
 #else
 
 int rp_ubus_init(void) { return 0; }
@@ -167,6 +211,11 @@ void rp_ubus_cleanup(void) {}
 int rp_ubus_resolve_iface_ip(const char *iface, char *ip_out, size_t ip_cap)
 {
 	(void)iface; (void)ip_out; (void)ip_cap;
+	return -1;
+}
+int rp_ubus_resolve_iface_dev(const char *iface, char *dev_out, size_t dev_cap)
+{
+	(void)iface; (void)dev_out; (void)dev_cap;
 	return -1;
 }
 

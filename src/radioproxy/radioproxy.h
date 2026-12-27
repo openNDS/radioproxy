@@ -323,6 +323,7 @@ char *rp_status_build_listeners(const struct rp_daemon *d, size_t *out_len);
 int rp_ubus_init(void);
 void rp_ubus_cleanup(void);
 int rp_ubus_resolve_iface_ip(const char *iface, char *ip_out, size_t ip_cap);
+int rp_ubus_resolve_iface_dev(const char *iface, char *dev_out, size_t dev_cap);
 
 /* ---------- CLI ---------- */
 

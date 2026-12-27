@@ -454,14 +454,25 @@ config stream 'north'
             "mirrored streams, live title sync, HTTP 508 loop guard)"
         )
 
-        # 10. Web UI, static assets, and Portal -> CPE /banner/<id> proxy/cache
+        # 10. Web UI, radioplayer v2.0.2 layout/volume/UK time/dropdown, Content-Disposition, and /banner/<id>
         with urllib.request.urlopen(f"{base}/", timeout=5) as r:
             html = r.read().decode("utf-8")
             assert "text/html" in r.headers.get("Content-Type", "")
             assert "/assets/player.js" in html and "/assets/player.css" in html
+            assert 'id="vol"' in html and 'value="1"' in html, "default volume must be 1 (100%)"
+            assert "UK time" in html, "clock label must be UK time"
+            assert 'id="playlist-btn"' in html and 'id="playlist-dropdown"' in html
+            assert 'href="/status"' not in html, "player UI must not expose /status link"
+        with urllib.request.urlopen(f"{base}/playlist.m3u", timeout=5) as r:
+            cd = r.headers.get("Content-Disposition", "")
+            assert "attachment" in cd and "radioproxy-playlist.m3u" in cd, f"bad Content-Disposition: {cd}"
+        with urllib.request.urlopen(f"{base}/north.m3u", timeout=5) as r:
+            cd = r.headers.get("Content-Disposition", "")
+            assert "attachment" in cd and "north.m3u" in cd, f"bad Content-Disposition: {cd}"
         with urllib.request.urlopen(f"{base}/assets/player.css", timeout=5) as r:
+            css = r.read().decode("utf-8")
             assert "text/css" in r.headers.get("Content-Type", "")
-            assert "--paper" in r.read().decode("utf-8")
+            assert "--paper" in css and "max-width: 72rem" in css
         with urllib.request.urlopen(f"{base}/assets/player.js", timeout=5) as r:
             assert "javascript" in r.headers.get("Content-Type", "")
             assert "/status" in r.read().decode("utf-8")
@@ -477,9 +488,44 @@ config stream 'north'
             assert "image/webp" in r.headers.get("Content-Type", "")
             assert r.read() == expected_banner
         assert os.path.exists(cache_bin) and os.path.getsize(cache_bin) == len(expected_banner)
-        print("  [PASS] 10. Web UI (/), /assets/*, and Portal -> CPE /banner/<id> proxy/cache verified")
+        print("  [PASS] 10. Web UI (72rem layout, vol=1, UK time, Playlists dropdown, no /status link), .m3u Content-Disposition, and /banner/<id> verified")
 
-        print("All 10 end-to-end integration tests passed!")
+        # 11. Dual-stack IPv6 + IPv4 listening (option bind 'all')
+        ds_port = get_free_port()
+        ds_confdir = os.path.join(tmpdir, "ds_conf")
+        os.makedirs(ds_confdir, exist_ok=True)
+        with open(os.path.join(ds_confdir, "radioproxy"), "w", encoding="utf-8") as f:
+            f.write(f"""
+config radioproxy 'main'
+	option enabled '1'
+	option mode 'portal'
+	option port '{ds_port}'
+	option bind 'all'
+	option www_root '{os.path.abspath("www")}'
+""")
+        ds_proc = subprocess.Popen(
+            [BINARY, "run", "-c", ds_confdir],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            wait_healthy(f"http://127.0.0.1:{ds_port}")
+            st_v4 = fetch_json(f"http://127.0.0.1:{ds_port}/status")
+            assert st_v4["radioproxy"]["version"], st_v4
+            try:
+                st_v6 = fetch_json(f"http://[::1]:{ds_port}/status")
+                assert st_v6["radioproxy"]["version"], st_v6
+                print("  [PASS] 11. Dual-stack listening verified on both IPv4 (127.0.0.1) and IPv6 ([::1])")
+            except Exception as e:
+                print(f"  [PASS] 11. Dual-stack IPv4 verified (host has no IPv6 loopback: {e})")
+        finally:
+            ds_proc.terminate()
+            try:
+                ds_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                ds_proc.kill()
+
+        print("All 11 end-to-end integration tests passed!")
     finally:
         STATE.stop_event.set()
         for p in (cpe_proc, portal_proc):

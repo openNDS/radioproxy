@@ -6,7 +6,10 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
+#include <syslog.h>
+#include <unistd.h>
 
 #ifdef HAVE_OPENWRT
 #include <uci.h>
@@ -309,6 +312,15 @@ int rp_config_load(struct rp_config *cfg, const char *confdir)
 		uci_set_confdir(ctx, confdir);
 	}
 	if (uci_load(ctx, "radioproxy", &pkg) != UCI_OK || pkg == NULL) {
+		char cfgpath[256];
+		snprintf(cfgpath, sizeof(cfgpath), "%s/radioproxy",
+			 (confdir != NULL && confdir[0] != '\0') ? confdir : "/etc/config");
+		if (access(cfgpath, F_OK) == 0 && access(cfgpath, R_OK) != 0) {
+			syslog(LOG_ERR, "cannot read %s: %s (ensure group radioproxy has mode 0640)",
+			       cfgpath, strerror(errno));
+		} else {
+			syslog(LOG_ERR, "uci_load(%s) failed", cfgpath);
+		}
 		uci_free_context(ctx);
 		return -1;
 	}
@@ -349,6 +361,12 @@ int rp_config_load(struct rp_config *cfg, const char *confdir)
 	} else {
 		snprintf(path, sizeof(path), "/etc/config/radioproxy");
 	}
-	return rp_config_parse_file(cfg, path);
+	if (rp_config_parse_file(cfg, path) != 0) {
+		if (access(path, F_OK) == 0) {
+			syslog(LOG_ERR, "cannot read %s: %s", path, strerror(errno));
+		}
+		return -1;
+	}
+	return 0;
 #endif
 }

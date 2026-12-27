@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,53 +41,153 @@ static struct uloop_timeout uloop_housekeeping_timer;
 
 static void schedule_mhd_timeout(void);
 
-static int open_listen_socket(const char *bind_opt, int port)
+static int open_dual_stack_socket(int port, const char *netdev)
+{
+	struct sockaddr_in6 sin6;
+	int fd, on = 1, off = 0, sndbuf = 32768;
+
+	fd = socket(AF_INET6, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0) {
+		return -1;
+	}
+	setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+
+	if (netdev != NULL && netdev[0] != '\0') {
+		/* SO_BINDTODEVICE on an unbound socket needs no root since Linux 5.7 (OpenWrt 25.12 runs 6.12) */
+		if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE,
+			       netdev, (socklen_t)strlen(netdev)) != 0) {
+			RP_NOTICE("SO_BINDTODEVICE(%s) failed: %s", netdev, strerror(errno));
+			close(fd);
+			return -1;
+		}
+	}
+
+	memset(&sin6, 0, sizeof(sin6));
+	sin6.sin6_family = AF_INET6;
+	sin6.sin6_port = htons((uint16_t)port);
+	sin6.sin6_addr = in6addr_any;
+
+	if (bind(fd, (struct sockaddr *)&sin6, sizeof(sin6)) != 0 || listen(fd, 64) != 0) {
+		RP_ERR("dual-stack bind([::]:%d%s%s) failed: %s",
+		       port, netdev ? " dev " : "", netdev ? netdev : "", strerror(errno));
+		close(fd);
+		return -1;
+	}
+	RP_NOTICE("listening dual-stack on [::]:%d%s%s",
+		  port, netdev ? " (device " : "", netdev ? netdev : "");
+	return fd;
+}
+
+static int open_ipv4_socket(const char *ip_str, int port)
 {
 	struct sockaddr_in sin;
-	int fd, opt = 1;
-	char ip[64] = "";
+	int fd, on = 1, sndbuf = 32768;
 
 	fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 	if (fd < 0) {
-		RP_ERR("socket() failed: %s", strerror(errno));
+		RP_ERR("socket(AF_INET) failed: %s", strerror(errno));
 		return -1;
 	}
-	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-	{
-		int sndbuf = 32768;
-		setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
-	}
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+	setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
 
 	memset(&sin, 0, sizeof(sin));
 	sin.sin_family = AF_INET;
 	sin.sin_port = htons((uint16_t)port);
-	sin.sin_addr.s_addr = htonl(INADDR_ANY);
+	if (ip_str != NULL && ip_str[0] != '\0') {
+		if (inet_pton(AF_INET, ip_str, &sin.sin_addr) != 1) {
+			close(fd);
+			return -1;
+		}
+	} else {
+		sin.sin_addr.s_addr = htonl(INADDR_ANY);
+	}
 
-	if (bind_opt != NULL && bind_opt[0] != '\0' && strcmp(bind_opt, "all") != 0) {
-		if (inet_pton(AF_INET, bind_opt, &sin.sin_addr) == 1) {
-			snprintf(ip, sizeof(ip), "%s", bind_opt);
-		} else if (rp_ubus_resolve_iface_ip(bind_opt, ip, sizeof(ip)) == 0 &&
-			   inet_pton(AF_INET, ip, &sin.sin_addr) == 1) {
-			RP_INFO("resolved bind interface %s -> %s", bind_opt, ip);
-		} else {
-			RP_NOTICE("could not resolve bind '%s', binding to 0.0.0.0", bind_opt);
-			sin.sin_addr.s_addr = htonl(INADDR_ANY);
+	if (bind(fd, (struct sockaddr *)&sin, sizeof(sin)) != 0 || listen(fd, 64) != 0) {
+		RP_ERR("bind(%s:%d) failed: %s",
+		       (ip_str && ip_str[0]) ? ip_str : "0.0.0.0", port, strerror(errno));
+		close(fd);
+		return -1;
+	}
+	RP_NOTICE("listening on %s:%d", (ip_str && ip_str[0]) ? ip_str : "0.0.0.0", port);
+	return fd;
+}
+
+static int open_listen_socket(const char *bind_opt, int port, int *is_ipv6_out)
+{
+	struct sockaddr_in6 sin6;
+	int fd, on = 1, sndbuf = 32768;
+
+	*is_ipv6_out = 0;
+
+	/* 1. "all", "::", or unset -> dual-stack [::]:port (IPv6 + IPv4) */
+	if (bind_opt == NULL || bind_opt[0] == '\0' ||
+	    strcmp(bind_opt, "all") == 0 || strcmp(bind_opt, "::") == 0) {
+		fd = open_dual_stack_socket(port, NULL);
+		if (fd >= 0) {
+			*is_ipv6_out = 1;
+			return fd;
+		}
+		return open_ipv4_socket(NULL, port);
+	}
+
+	/* 2. Literal IPv4 address */
+	{
+		struct in_addr addr4;
+		if (inet_pton(AF_INET, bind_opt, &addr4) == 1) {
+			return open_ipv4_socket(bind_opt, port);
 		}
 	}
 
-	if (bind(fd, (struct sockaddr *)&sin, sizeof(sin)) != 0) {
-		RP_ERR("bind(%s:%d) failed: %s",
-		       ip[0] ? ip : "0.0.0.0", port, strerror(errno));
-		close(fd);
-		return -1;
+	/* 3. Literal IPv6 address */
+	memset(&sin6, 0, sizeof(sin6));
+	if (inet_pton(AF_INET6, bind_opt, &sin6.sin6_addr) == 1) {
+		fd = socket(AF_INET6, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+		if (fd < 0) return -1;
+		setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+		setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+		sin6.sin6_family = AF_INET6;
+		sin6.sin6_port = htons((uint16_t)port);
+		if (bind(fd, (struct sockaddr *)&sin6, sizeof(sin6)) != 0 || listen(fd, 64) != 0) {
+			RP_ERR("bind([%s]:%d) failed: %s", bind_opt, port, strerror(errno));
+			close(fd);
+			return -1;
+		}
+		*is_ipv6_out = 1;
+		RP_NOTICE("listening on [%s]:%d", bind_opt, port);
+		return fd;
 	}
-	if (listen(fd, 64) != 0) {
-		RP_ERR("listen() failed: %s", strerror(errno));
-		close(fd);
-		return -1;
+
+	/* 4. Named OpenWrt logical interface (e.g. "lan") or Linux netdev (e.g. "br-lan") */
+	{
+		char dev[64] = "";
+		if (rp_ubus_resolve_iface_dev(bind_opt, dev, sizeof(dev)) == 0 && dev[0] != '\0') {
+			RP_INFO("resolved bind interface %s -> device %s", bind_opt, dev);
+		} else if (if_nametoindex(bind_opt) != 0) {
+			snprintf(dev, sizeof(dev), "%s", bind_opt);
+		}
+		if (dev[0] != '\0') {
+			fd = open_dual_stack_socket(port, dev);
+			if (fd >= 0) {
+				*is_ipv6_out = 1;
+				return fd;
+			}
+		}
+		/* Fallback: IPv4 address from ubus, or dual-stack wildcard */
+		char ip[64] = "";
+		if (rp_ubus_resolve_iface_ip(bind_opt, ip, sizeof(ip)) == 0 && ip[0] != '\0') {
+			return open_ipv4_socket(ip, port);
+		}
+		RP_NOTICE("could not resolve bind '%s', binding dual-stack [::]:%d", bind_opt, port);
+		fd = open_dual_stack_socket(port, NULL);
+		if (fd >= 0) {
+			*is_ipv6_out = 1;
+			return fd;
+		}
+		return open_ipv4_socket(NULL, port);
 	}
-	RP_NOTICE("listening on %s:%d", ip[0] ? ip : "0.0.0.0", port);
-	return fd;
 }
 
 static enum MHD_Result send_text(struct MHD_Connection *conn, unsigned int status,
@@ -352,6 +453,13 @@ static void client_addr_str(struct MHD_Connection *conn, char *out, size_t cap)
 		} else if (ci->client_addr->sa_family == AF_INET6) {
 			const struct sockaddr_in6 *sin6 =
 				(const struct sockaddr_in6 *)ci->client_addr;
+			if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
+				struct in_addr v4;
+				memcpy(&v4, &sin6->sin6_addr.s6_addr[12], 4);
+				if (inet_ntop(AF_INET, &v4, out, (socklen_t)cap) != NULL) {
+					return;
+				}
+			}
 			if (inet_ntop(AF_INET6, &sin6->sin6_addr, out, (socklen_t)cap) != NULL) {
 				return;
 			}
@@ -447,7 +555,21 @@ static enum MHD_Result serve_m3u(struct MHD_Connection *conn, const char *single
 					"#EXTINF:-1,%s\r\nhttp://%s/stream/%s\r\n",
 					s->cfg.name, host, s->cfg.id);
 	}
-	return send_text(conn, MHD_HTTP_OK, "audio/x-mpegurl", buf, off);
+	{
+		struct MHD_Response *resp = MHD_create_response_from_buffer(
+			off, buf, MHD_RESPMEM_MUST_COPY);
+		enum MHD_Result ret;
+		char disp[128];
+		if (resp == NULL) return MHD_NO;
+		snprintf(disp, sizeof(disp), "attachment; filename=\"%s.m3u\"",
+			 single_id ? single_id : "radioproxy-playlist");
+		MHD_add_response_header(resp, "Content-Type", "audio/x-mpegurl; charset=utf-8");
+		MHD_add_response_header(resp, "Content-Disposition", disp);
+		MHD_add_response_header(resp, "Cache-Control", "no-cache");
+		ret = MHD_queue_response(conn, MHD_HTTP_OK, resp);
+		MHD_destroy_response(resp);
+		return ret;
+	}
 }
 
 static enum MHD_Result access_handler(void *cls, struct MHD_Connection *conn,
@@ -602,13 +724,14 @@ int rp_http_init(void)
 		return -1;
 	}
 
-	listen_fd = open_listen_socket(rp.cfg.bind, rp.cfg.port);
+	int listen_is_ipv6 = 0;
+	listen_fd = open_listen_socket(rp.cfg.bind, rp.cfg.port, &listen_is_ipv6);
 	if (listen_fd < 0) {
 		return -1;
 	}
 
 	mhd = MHD_start_daemon(
-		MHD_USE_EPOLL | MHD_ALLOW_SUSPEND_RESUME,
+		MHD_USE_EPOLL | MHD_ALLOW_SUSPEND_RESUME | (listen_is_ipv6 ? MHD_USE_DUAL_STACK : 0),
 		(uint16_t)rp.cfg.port,
 		NULL, NULL,
 		access_handler, NULL,

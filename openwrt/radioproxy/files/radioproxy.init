@@ -60,6 +60,10 @@ start_service() {
 		user_add radioproxy 469 469 radioproxy /var/run/radioproxy /bin/false
 	fi
 
+	if [ -f "$CONFIG" ]; then
+		chgrp radioproxy "$CONFIG"
+		chmod 0640 "$CONFIG"
+	fi
 	prepare_log_dir /tmp/radioproxy
 	if [ "$log_mountpoint" != "/tmp" ] && [ -d "$log_mountpoint" ]; then
 		prepare_log_dir "$log_mountpoint/radioproxy"

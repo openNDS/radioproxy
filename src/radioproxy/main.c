@@ -43,7 +43,8 @@ static int run_daemon(int argc, char **argv)
 	rp.started_at = time(NULL);
 	pthread_mutex_init(&rp.parent_inbox_lock, NULL);
 
-	if (rp_config_load(&rp.cfg, confdir) != 0) {
+	int cfg_err = rp_config_load(&rp.cfg, confdir);
+	if (cfg_err != 0) {
 		rp_config_defaults(&rp.cfg);
 	}
 	if (port_override > 0) {
@@ -54,6 +55,9 @@ static int run_daemon(int argc, char **argv)
 	}
 
 	rp_log_init(&rp.cfg);
+	if (cfg_err != 0) {
+		RP_ERR("failed to load radioproxy config (check /etc/config/radioproxy permissions: chgrp radioproxy, chmod 0640)");
+	}
 	RP_NOTICE("radioproxy %s (%s, %s) starting (%d streams)",
 		  RADIOPROXY_VERSION, RADIOPROXY_PACKAGE_VERSION,
 		  RADIOPROXY_BUILD_COMMIT, rp.cfg.num_streams);

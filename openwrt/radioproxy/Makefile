@@ -48,7 +48,7 @@ define Package/radioproxy/install
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/radioproxy $(1)/usr/sbin/radioproxy
 	$(INSTALL_DIR) $(1)/etc/config
-	$(INSTALL_CONF) ./files/radioproxy.config $(1)/etc/config/radioproxy
+	$(INSTALL_DATA) ./files/radioproxy.config $(1)/etc/config/radioproxy
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/radioproxy.init $(1)/etc/init.d/radioproxy
 	$(INSTALL_DIR) $(1)/usr/share/acl.d
