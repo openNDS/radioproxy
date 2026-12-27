@@ -107,6 +107,8 @@ a:focus-visible, button:focus-visible, input:focus-visible {
   box-shadow: 0 0 0 3px var(--paper), 0 0 0 4.5px var(--ink), 0 0 0 7px var(--glow);
 }
 @keyframes pulse { 50% { box-shadow: 0 0 0 3px var(--paper), 0 0 0 4.5px var(--ink), 0 0 0 10px var(--glow); } }
+.masthead-marks { display: flex; align-items: center; gap: .6rem; flex: none; }
+.radioship { width: clamp(2.6rem, 8vw, 3.6rem); height: clamp(2.6rem, 8vw, 3.6rem); flex: none; }
 .rose { width: clamp(2.6rem, 8vw, 3.6rem); color: var(--sea); flex: none; font-family: var(--mono); }
 
 /* Stream picker: chart-style tabs */
@@ -256,6 +258,8 @@ a:focus-visible, button:focus-visible, input:focus-visible {
 @media (max-width: 640px) {
   .masthead { padding: .75rem 0 .6rem; }
   .title { font-size: 1.45rem; }
+  .masthead-marks { gap: .35rem; }
+  .radioship { width: 2.3rem; height: 2.3rem; }
   .rose { width: 2.4rem; }
   .streams { margin: .7rem 0 .6rem; }
   .streams a { padding: .5rem .3rem; font-size: .78rem; }
@@ -315,6 +319,7 @@ a:focus-visible, button:focus-visible, input:focus-visible {
 /* Short laptop screens (768px and below): trim vertical space further. */
 @media (min-width: 900px) and (max-height: 800px) {
   .title { font-size: 1.9rem; }
+  .radioship { width: 2.8rem; height: 2.8rem; }
   .rose { width: 2.8rem; }
   .play { width: 3.8rem; height: 3.8rem; }
   .player { padding-top: .8rem; }
