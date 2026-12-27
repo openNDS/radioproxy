@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Radio Caroline Player</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f2eee3; color: #142235; margin: 2rem auto; max-width: 640px; padding: 0 1rem; }
+  h1 { margin: 0 0 0.5rem; }
+  .tabs { display: flex; gap: 0.5rem; margin: 1rem 0; flex-wrap: wrap; }
+  button { padding: 0.5rem 1rem; border: 1px solid #142235; background: #fff; cursor: pointer; font-weight: 600; }
+  button.active { background: #142235; color: #f2eee3; border-bottom: 3px solid #c8102e; }
+  audio { width: 100%; margin: 1rem 0; }
+  .meta { font-family: monospace; font-size: 0.9rem; background: #e8e2d2; padding: 0.75rem; }
+</style>
+</head>
+<body>
+  <h1 id="title">Radio Caroline Player</h1>
+  <div class="tabs" id="tabs"></div>
+  <audio id="player" controls preload="none"></audio>
+  <div class="meta" id="meta">Loading status...</div>
+<script>
+let current = null;
+async function refresh() {
+  const r = await fetch('/status');
+  const d = await r.json();
+  document.getElementById('title').textContent = d.ui.title || 'radioproxy';
+  const tabs = document.getElementById('tabs');
+  tabs.innerHTML = '';
+  if (!current && d.streams.length) current = d.ui.default_stream || d.streams[0].id;
+  d.streams.forEach(s => {
+    const b = document.createElement('button');
+    b.textContent = s.tab || s.name;
+    if (s.id === current) b.className = 'active';
+    b.onclick = () => selectStream(s.id);
+    tabs.appendChild(b);
+  });
+  const active = d.streams.find(s => s.id === current);
+  if (active) {
+    document.getElementById('meta').textContent =
+      active.name + ' | ' + active.state.toUpperCase() +
+      (active.bitrate ? ' | ' + active.bitrate + ' kbps' : '') +
+      (active.title ? ' | Now Playing: ' + active.title : '');
+  }
+}
+function selectStream(id) {
+  current = id;
+  const a = document.getElementById('player');
+  a.src = '/stream/' + encodeURIComponent(id);
+  a.play().catch(() => {});
+  refresh();
+}
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>
